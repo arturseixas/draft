@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AppleLogCam"
+rootProject.name = "ArriCam"
 include(":app")

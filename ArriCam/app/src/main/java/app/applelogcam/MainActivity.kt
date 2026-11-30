@@ -53,7 +53,7 @@ import kotlin.math.roundToLong
 class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener {
 
     private enum class Param(val title: String) {
-        FPS("FPS"), SHUTTER("SHUTTER"), ISO("ISO"), EV("EV"), WB("WB"), FOCUS("FOCUS")
+        FPS("FPS"), SHUTTER("SHUTTER"), ISO("EI"), EV("EV"), WB("WB"), FOCUS("FOCUS")
     }
 
     private class WbOpt(val label: String, val mode: Int)
@@ -136,6 +136,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private lateinit var gallery: GalleryPanel
     private lateinit var lutStore: LutStore
     private var currentLut: CubeLut? = null
+    private var currentLook: CubeLut? = null
     private var barsPortrait: Boolean? = null
     private var askedMedia = false
     private lateinit var scaleDetector: ScaleGestureDetector
@@ -157,6 +158,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         refreshAll()
         loadThumb()
         loadSelectedLut()
+        loadSelectedLook()
 
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
             when {
@@ -246,6 +248,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         val e = CaptureEngine(this, this)
         engine = e
         e.setLut(currentLut)
+        e.setLook(currentLook)
         pushMonitor()
         e.start(s, settings.front, settings.height, settings.fps, controls)
     }
@@ -446,6 +449,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             refreshStatus()
         }
         root.addView(gallery, FrameLayout.LayoutParams(MATCH, MATCH))
+        gallery.migrateLegacy()
 
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutChrome() }
     }
@@ -902,7 +906,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             zebra = zebra,
             peaking = settings.peaking || focusAssist,
             falseColor = settings.falseColor,
-            magnify = if (focusAssist) 3f else 1f
+            magnify = if (focusAssist) 3f else 1f,
+            arriLook = settings.look == 0
         )
         engine?.profile = settings.profile
         overlay.grid = settings.grid
@@ -961,7 +966,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 name, settings.profile, settings.bitrateMbps * 1_000_000,
                 settings.audio && granted(Manifest.permission.RECORD_AUDIO),
                 settings.recordFolder,
-                settings.lutBurn && currentLut != null
+                settings.lutBurn
             )
         )
     }
@@ -1024,43 +1029,68 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         }
     }
 
-    private fun loadSelectedLut() {
-        val name = settings.lutName
+    private fun loadSelectedLut() = loadSlot(settings.lutName, look = false)
+
+    private fun loadSelectedLook() = loadSlot(settings.lookName, look = true)
+
+    private fun applySlot(look: Boolean, lut: CubeLut?) {
+        if (look) {
+            currentLook = lut
+            engine?.setLook(lut)
+        } else {
+            currentLut = lut
+            engine?.setLut(lut)
+        }
+        refreshStatus()
+    }
+
+    private fun loadSlot(name: String?, look: Boolean) {
         if (name == null) {
-            currentLut = null
-            engine?.setLut(null)
-            refreshStatus()
+            applySlot(look, null)
             return
         }
         Thread {
             val lut = try { lutStore.load(name) } catch (_: Throwable) { null }
             runOnUiThread {
                 if (lut == null) {
-                    settings.lutName = null
+                    if (look) settings.lookName = null else settings.lutName = null
                     settings.save()
                     overlay.flash("LUT NÃO ENCONTRADA")
                 }
-                currentLut = lut
-                engine?.setLut(lut)
-                refreshStatus()
+                applySlot(look, lut)
             }
         }.start()
     }
 
-    private fun selectLut(name: String?) {
+    private fun selectLut(name: String?, look: Boolean = false) {
         if (recording && settings.lutBurn) {
             overlay.flash("PARE A GRAVAÇÃO PARA TROCAR A LUT")
             return
         }
-        settings.lutName = name
+        if (look) settings.lookName = name else settings.lutName = name
         settings.save()
         if (!settings.lut) {
             settings.lut = true
             pushMonitor()
             refreshToggles()
         }
-        loadSelectedLut()
-        buildSettings()
+        if (look) loadSelectedLook() else loadSelectedLut()
+        if (settingsPanel.visibility == View.VISIBLE) buildSettings()
+    }
+
+    /** Depois de importar: a LUT vira transformação de exibição ou look criativo? */
+    private fun askLutRole(name: String) {
+        val guessLook = Regex("(?i)log-?to-?log|logc4-to-logc4|logc3-to-logc3|log2log").containsMatchIn(name)
+        val opts = arrayOf("LUT de exibição (log → Rec.709)", "Look criativo (log → log)")
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Usar \"$name\" como")
+            .setSingleChoiceItems(opts, if (guessLook) 1 else 0, null)
+            .setPositiveButton("USAR") { d, _ ->
+                val pos = (d as AlertDialog).listView.checkedItemPosition
+                selectLut(name, look = pos == 1)
+            }
+            .setNegativeButton("SÓ IMPORTAR") { _, _ -> if (settingsPanel.visibility == View.VISIBLE) buildSettings() }
+            .show()
     }
 
     @Deprecated("Activity.onActivityResult")
@@ -1074,7 +1104,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                     val name = lutStore.import(uri)
                     runOnUiThread {
                         overlay.flash("LUT IMPORTADA · $name")
-                        selectLut(name)
+                        askLutRole(name)
                     }
                 } catch (t: Throwable) {
                     runOnUiThread { Toast.makeText(this, "LUT inválida: ${t.message}", Toast.LENGTH_LONG).show() }
@@ -1103,7 +1133,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(text("MENU", 18f, Ui.CREAM, Ui.COND, 0.3f))
+        header.addView(text("ARRI CAM", 18f, Ui.CREAM, Ui.COND, 0.3f))
+        header.addView(text("MENU", 12f, Ui.DIM, Ui.COND, 0.3f), LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dpi(12) })
         header.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         header.addView(text("✕", 20f, Ui.CREAM, Ui.COND, 0f).apply {
             setPadding(dpi(14), dpi(6), dpi(4), dpi(6))
@@ -1124,9 +1155,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             settings.height = if (i == 0) 2160 else 1080
             reconfigure()
         }
-        row(column, "Perfil de cor", Profile.entries.map { it.label }, settings.profile.ordinal, true) { i ->
+        row(column, "Curva / perfil", Profile.entries.map { it.label }, settings.profile.ordinal, true) { i ->
             settings.profile = Profile.entries[i]
         }
+        column.addView(
+            text("No editor: ${settings.profile.gamut}", 12f, Ui.DIM, Ui.MONO, 0.02f),
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dpi(4) }
+        )
         row(column, "Bitrate (Mb/s)", BITRATES.map { "$it" }, BITRATES.indexOf(settings.bitrateMbps).coerceAtLeast(0), true) { i ->
             settings.bitrateMbps = BITRATES[i]
         }
@@ -1157,8 +1192,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         }
 
         section(column, "MONITOR")
-        row(column, "LUT de visualização", listOf("REC.709", "DESLIGADA"), if (settings.lut) 0 else 1, false) { i ->
-            settings.lut = i == 0
+        val viewIdx = if (!settings.lut) 2 else settings.look.coerceIn(0, 1)
+        row(column, "Renderização", listOf("ARRI (EMULAÇÃO)", "REC.709 SIMPLES", "DESLIGADA (LOG)"), viewIdx, false) { i ->
+            settings.lut = i != 2
+            if (i != 2) settings.look = i
         }
         val zebraIdx = if (!settings.zebra) 0 else ZEBRA_LEVELS.indexOf(settings.zebraLevel).coerceAtLeast(0) + 1
         row(column, "Zebra", listOf("OFF") + ZEBRA_LEVELS.map { "$it%" }, zebraIdx, false) { i ->
@@ -1182,23 +1219,32 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         }
 
         section(column, "LUTS")
-        row(column, "Aplicar LUT em", listOf("SÓ MONITOR", "MONITOR + ARQUIVO"), if (settings.lutBurn) 1 else 0, true) { i ->
+        row(column, "Aplicar em", listOf("SÓ MONITOR", "MONITOR + ARQUIVO"), if (settings.lutBurn) 1 else 0, true) { i ->
             settings.lutBurn = i == 1
         }
-        lutItem(column, "REC.709 INTERNA", null)
-        for (n in lutStore.list()) lutItem(column, n, n)
+        val names = lutStore.list()
+        subhead(column, "LUT DE EXIBIÇÃO  ·  LOG → REC.709")
+        lutItem(column, "INTERNA (RENDERIZAÇÃO ACIMA)", null, look = false)
+        for (n in names) lutItem(column, n, n, look = false)
+        subhead(column, "LOOK CRIATIVO  ·  LOG → LOG")
+        lutItem(column, "NENHUM", null, look = true)
+        for (n in names) lutItem(column, n, n, look = true)
         column.addView(
             text("+ IMPORTAR LUT (.CUBE)", 11f, Ui.AMBER, Ui.COND, 0.16f).apply {
                 background = outline(6f, Ui.AMBER)
                 setPadding(dpi(12), dpi(8), dpi(12), dpi(8))
                 setOnClickListener { importLut() }
             },
-            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(10) }
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(12) }
         )
         column.addView(
             text(
-                "A LUT recebe o sinal do perfil escolhido (Apple Log, HLG ou Rec.709), então use LUTs feitas para esse perfil. " +
-                    "Em \"Monitor + arquivo\" o clipe sai com a LUT aplicada e marcado como Rec.709.",
+                "A ordem é a da ciência de cor REVEAL da ARRI: sinal log → look (log → log) → transformação de exibição. " +
+                    "Para a imagem oficial da ARRI, grave em ARRI LOGC4 e importe como LUT de exibição a " +
+                    "ARRI_LogC4-to-Gamma24_Rec709-D65_v1_33.cube, do pacote de LUTs da ALEXA 35 (grátis no site da ARRI). " +
+                    "Os looks da ARRI Look Library para LogC4 entram como look criativo. " +
+                    "A LUT recebe o sinal do perfil escolhido, então use LUTs feitas para esse perfil. " +
+                    "Em \"Monitor + arquivo\" o clipe sai com a imagem do monitor e marcado como Rec.709.",
                 12f, Ui.DIM, Ui.COND_REG, 0.02f
             ).apply { setLineSpacing(0f, 1.25f) },
             LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(10) }
@@ -1221,10 +1267,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         column.addView(folderRow)
         column.addView(
             text(
-                "Os clipes vão para Movies/AppleLogCam/<pasta> com nome de rolo e clipe (A001C001…). " +
+                "Os clipes vão para Movies/ArriCam/<pasta> com nome de rolo e clipe (A001C001…). " +
                     "Na galeria, toque longo numa pasta escolhe onde gravar, renomeia ou apaga. " +
-                    "No Apple Log o arquivo sai marcado como BT.2020 HLG: no editor, defina o espaço de cor de entrada " +
-                    "como Apple Log (Rec.2020). O HLG10 do sensor alimenta a curva, então a faixa dinâmica é a do Pixel.",
+                    "Os perfis log saem marcados como BT.2020 HLG porque o Android não tem rótulo para LogC4 e afins: " +
+                    "no editor, defina a entrada do clipe pelo perfil (ex.: ARRI LogC4/AWG4). " +
+                    "O HLG10 do sensor alimenta as curvas, então a faixa dinâmica é a do Pixel.",
                 12f, Ui.DIM, Ui.COND_REG, 0.02f
             ).apply { setLineSpacing(0f, 1.25f) },
             LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(8) }
@@ -1242,13 +1289,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         column.addView(reset, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(12) })
     }
 
-    private fun lutItem(column: LinearLayout, label: String, name: String?) {
-        val sel = settings.lutName == name
+    private fun subhead(column: LinearLayout, title: String) {
+        column.addView(text(title, 10f, Ui.DIM, Ui.COND, 0.22f), LinearLayout.LayoutParams(WRAP, WRAP).apply {
+            topMargin = dpi(14)
+            bottomMargin = dpi(2)
+        })
+    }
+
+    private fun lutItem(column: LinearLayout, label: String, name: String?, look: Boolean) {
+        val sel = (if (look) settings.lookName else settings.lutName) == name
         val r = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dpi(8), 0, dpi(8))
-            setOnClickListener { selectLut(name) }
+            setOnClickListener { selectLut(name, look) }
         }
         r.addView(text(if (sel) "●" else "○", 13f, if (sel) Ui.AMBER else Ui.DIM, Ui.MONO, 0f), LinearLayout.LayoutParams(dpi(24), WRAP))
         r.addView(text(label, 13f, if (sel) Ui.AMBER else Ui.CREAM, Ui.MONO, 0.02f), LinearLayout.LayoutParams(0, WRAP, 1f))
@@ -1260,7 +1314,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                         .setTitle("Remover a LUT \"$name\"?")
                         .setPositiveButton("REMOVER") { _, _ ->
                             lutStore.delete(name)
-                            if (settings.lutName == name) selectLut(null) else buildSettings()
+                            if (settings.lutName == name) selectLut(null, look = false)
+                            if (settings.lookName == name) selectLut(null, look = true)
+                            buildSettings()
                         }
                         .setNegativeButton("CANCELAR", null)
                         .show()
@@ -1410,8 +1466,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private fun refreshStatus() {
         val inf = info
         val res = if (size.height >= 2160) "4K UHD" else "HD ${size.height}"
-        val burn = settings.lutBurn && currentLut != null
-        val look = if (burn) "${settings.profile.label} + LUT" else settings.profile.label
+        val extras = buildList {
+            if (currentLook != null) add("LOOK")
+            if (currentLut != null) add("LUT")
+        }
+        val baked = if (settings.lutBurn && !settings.profile.sdr) " → 709" else ""
+        val look = settings.profile.label + (if (extras.isEmpty()) "" else " + " + extras.joinToString(" + ")) + baked
         val shape = if (settings.vertical) " 9:16" else ""
         statusLine1.text = "$res$shape · ${fps}P · $look · HEVC 10-BIT · ${settings.bitrateMbps} Mb/s"
         val free = try { StatFs(Environment.getExternalStorageDirectory().path).availableBytes } catch (_: Throwable) { 0L }

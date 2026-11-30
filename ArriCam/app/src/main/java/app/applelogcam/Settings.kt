@@ -2,10 +2,19 @@ package app.applelogcam
 
 import android.content.SharedPreferences
 
-enum class Profile(val label: String) {
-    APPLE_LOG("APPLE LOG"),
-    HLG("HLG"),
-    REC709("REC.709")
+/**
+ * Perfis de gravação. [out] é o modo do shader; [sdr] marca os que saem prontos para tela (Rec.709);
+ * [gamut] é o espaço de cor que o editor precisa usar na entrada.
+ */
+enum class Profile(val label: String, val out: Int, val sdr: Boolean, val gamut: String) {
+    LOGC4("ARRI LOGC4", 3, false, "ARRI LogC4 / AWG4"),
+    LOGC3("ARRI LOGC3", 4, false, "ARRI LogC3 (EI 800) / AWG3"),
+    APPLE_LOG("APPLE LOG", 0, false, "Apple Log / Rec.2020"),
+    SLOG3("S-LOG3", 5, false, "Sony S-Log3 / S-Gamut3.Cine"),
+    VLOG("V-LOG", 6, false, "Panasonic V-Log / V-Gamut"),
+    HLG("HLG", 1, false, "Rec.2100 HLG"),
+    ARRI709("ARRI 709", 7, true, "Rec.709 gamma 2.4"),
+    REC709("REC.709", 2, true, "Rec.709")
 }
 
 /** Preferências que sobrevivem entre aberturas do app. */
@@ -13,7 +22,14 @@ class CamSettings(private val prefs: SharedPreferences) {
     var front = prefs.getBoolean("front", false)
     var height = prefs.getInt("height", 2160)
     var fps = prefs.getInt("fps", 30)
-    var profile = Profile.entries.getOrElse(prefs.getInt("profile", 0)) { Profile.APPLE_LOG }
+    // Antes o perfil era salvo pela posição (Apple Log, HLG, Rec.709); agora pelo nome.
+    var profile: Profile = prefs.getString("profileName", null)?.let { n -> Profile.entries.firstOrNull { it.name == n } }
+        ?: when (prefs.getInt("profile", -1)) {
+            0 -> Profile.APPLE_LOG
+            1 -> Profile.HLG
+            2 -> Profile.REC709
+            else -> Profile.LOGC4
+        }
     var bitrateMbps = prefs.getInt("bitrate", 100)
     var audio = prefs.getBoolean("audio", true)
     var stabilization = prefs.getBoolean("stab", true)
@@ -35,13 +51,18 @@ class CamSettings(private val prefs: SharedPreferences) {
     var lutBurn = prefs.getBoolean("lutBurn", false)
     var folders: Set<String> = HashSet(prefs.getStringSet("folders", emptySet()) ?: emptySet())
     var recordFolder: String = prefs.getString("recordFolder", "") ?: ""
+    /** Renderização interna do monitor: 0 = ARRI (emulação), 1 = Rec.709 simples. */
+    var look = prefs.getInt("look", 0)
+    /** Look criativo log->log importado (opcional). */
+    var lookName: String? = prefs.getString("lookName", null)
+    var migratedArri = prefs.getBoolean("migratedArri", false)
 
     fun save() {
         prefs.edit()
             .putBoolean("front", front)
             .putInt("height", height)
             .putInt("fps", fps)
-            .putInt("profile", profile.ordinal)
+            .putString("profileName", profile.name)
             .putInt("bitrate", bitrateMbps)
             .putBoolean("audio", audio)
             .putBoolean("stab", stabilization)
@@ -63,6 +84,9 @@ class CamSettings(private val prefs: SharedPreferences) {
             .putBoolean("lutBurn", lutBurn)
             .putStringSet("folders", HashSet(folders))
             .putString("recordFolder", recordFolder)
+            .putInt("look", look)
+            .putString("lookName", lookName)
+            .putBoolean("migratedArri", migratedArri)
             .apply()
     }
 }

@@ -1,4 +1,4 @@
-name: Build Apple Log Cam APK
+name: Build Arri Cam APK
 
 on:
   push:
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: AppleLogCam
+        working-directory: ArriCam
     steps:
       - uses: actions/checkout@v4
 
@@ -47,8 +47,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AppleLogCam-debug-apk
-          path: AppleLogCam/app/build/outputs/apk/debug/app-debug.apk
+          name: ArriCam-debug-apk
+          path: ArriCam/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Publish APK as pre-release (direct download on the phone)
         shell: bash
@@ -56,9 +56,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         working-directory: ${{ github.workspace }}
         run: |
-          cp AppleLogCam/app/build/outputs/apk/debug/app-debug.apk AppleLogCam-debug.apk
+          cp ArriCam/app/build/outputs/apk/debug/app-debug.apk ArriCam-debug.apk
+          # a release antiga (Apple Log Cam) sai para não confundir
           gh release delete apple-log-cam-latest --cleanup-tag --yes || true
-          gh release create apple-log-cam-latest AppleLogCam-debug.apk \
+          gh release delete arri-cam-latest --cleanup-tag --yes || true
+          gh release create arri-cam-latest ArriCam-debug.apk \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "Apple Log Cam (debug APK)" \
+            --title "Arri Cam (debug APK)" \
             --notes "Debug APK built from commit $GITHUB_SHA"

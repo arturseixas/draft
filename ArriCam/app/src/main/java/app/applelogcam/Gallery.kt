@@ -48,7 +48,7 @@ class Clip(
 )
 
 /**
- * Galeria dos clipes em Movies/AppleLogCam. Cada subpasta é uma pasta do app; "Sem pasta" é a raiz.
+ * Galeria dos clipes em Movies/ArriCam (e Movies/AppleLogCam, da versão anterior). Cada subpasta é uma pasta do app; "Sem pasta" é a raiz.
  * Pastas vazias ficam guardadas nas preferências (o MediaStore não lista pasta sem arquivo).
  */
 class GalleryPanel(
@@ -59,7 +59,9 @@ class GalleryPanel(
 ) : FrameLayout(activity) {
 
     companion object {
-        const val BASE = "Movies/AppleLogCam/"
+        const val BASE = "Movies/ArriCam/"
+        /** Pasta da versão anterior (Apple Log Cam). Os clipes de lá continuam aparecendo. */
+        const val LEGACY = "Movies/AppleLogCam/"
         const val REQ_WRITE = 41
         const val REQ_DELETE = 42
         private const val ALL = "\u0000all"
@@ -285,13 +287,15 @@ class GalleryPanel(
         try {
             resolver.query(
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj,
-                "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?", arrayOf("$BASE%"),
+                "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?",
+                arrayOf("$BASE%", "$LEGACY%"),
                 "${MediaStore.Video.Media.DATE_ADDED} DESC"
             )?.use { c ->
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
                     val rel = c.getString(2) ?: BASE
-                    val folder = rel.removePrefix(BASE).trimEnd('/').substringBefore('/')
+                    val inner = if (rel.startsWith(BASE)) rel.removePrefix(BASE) else rel.removePrefix(LEGACY)
+                    val folder = inner.trimEnd('/').substringBefore('/')
                     out += Clip(
                         id,
                         ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id),
@@ -308,6 +312,45 @@ class GalleryPanel(
             Log.w(LogRenderer.TAG, "galeria: ${t.message}")
         }
         return out
+    }
+
+    /** Uma vez só: move os clipes da pasta antiga (Movies/AppleLogCam) para Movies/ArriCam, mantendo a subpasta. */
+    fun migrateLegacy() {
+        if (settings.migratedArri) return
+        io.execute {
+            var moved = 0
+            try {
+                resolver.query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.RELATIVE_PATH),
+                    "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?", arrayOf("$LEGACY%"), null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, c.getLong(0))
+                        val rel = (c.getString(1) ?: LEGACY).removePrefix(LEGACY)
+                        try {
+                            resolver.update(uri, ContentValues().apply {
+                                put(MediaStore.Video.Media.RELATIVE_PATH, BASE + rel)
+                            }, null, null)
+                            moved++
+                        } catch (_: Throwable) {
+                            // clipe de outra instalação: fica onde está e continua aparecendo na galeria
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w(LogRenderer.TAG, "migração: ${t.message}")
+            }
+            ui.post {
+                settings.migratedArri = true
+                settings.save()
+                if (moved > 0) {
+                    Log.i(LogRenderer.TAG, "migração: $moved clipe(s) movidos para $BASE")
+                    onChanged()
+                    if (isOpen) reload()
+                }
+            }
+        }
     }
 
     // ================================================================ pastas

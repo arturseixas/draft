@@ -27,7 +27,8 @@ data class MonitorOpts(
     val zebra: Float = -1f,
     val peaking: Boolean = false,
     val falseColor: Boolean = false,
-    val magnify: Float = 1f
+    val magnify: Float = 1f,
+    val arriLook: Boolean = true
 )
 
 class RecordConfig(
@@ -82,8 +83,9 @@ class CaptureEngine(private val context: Context, private val listener: Listener
     private var dataSpaceLogged = false
 
     @Volatile var monitor = MonitorOpts()
-    @Volatile var profile = Profile.APPLE_LOG
+    @Volatile var profile = Profile.LOGC4
     private var currentLut: CubeLut? = null
+    private var currentLook: CubeLut? = null
 
     @Volatile private var displayDeg = 0
     private val displayManager = context.getSystemService(DisplayManager::class.java)
@@ -130,6 +132,7 @@ class CaptureEngine(private val context: Context, private val listener: Listener
                 val r = LogRenderer()
                 renderer = r
                 currentLut?.let { r.setLut(it) }
+                currentLook?.let { r.setLook(it) }
                 val st = SurfaceTexture(r.texId)
                 st.setOnFrameAvailableListener({ drawFrame() }, gl)
                 surfaceTexture = st
@@ -230,6 +233,20 @@ class CaptureEngine(private val context: Context, private val listener: Listener
         }
     }
 
+    /** Carrega (ou remove) o look criativo log->log, aplicado antes da transformação de exibição. */
+    fun setLook(lut: CubeLut?) {
+        gl.post {
+            currentLook = lut
+            val r = renderer ?: return@post
+            try {
+                egl?.let { e -> eglPreview?.let { e.makeCurrent(it) } }
+                r.setLook(lut)
+            } catch (t: Throwable) {
+                Log.w(TAG, "setLook: ${t.message}")
+            }
+        }
+    }
+
     fun audioLevels(): FloatArray {
         val a = audio ?: return floatArrayOf(0f, 0f)
         return floatArrayOf(a.levelL, a.levelR)
@@ -317,10 +334,12 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             val chh = if (swap) sz.width else sz.height
 
             val m = monitor
-            val prof = LogRenderer.outFor(profile)
+            val prof = profile
+            val builtin = if (m.arriLook) LogRenderer.OUT_ARRI709 else LogRenderer.OUT_709
             previewParams.useLut = m.lut && r.hasLut
-            previewParams.lutIn = prof
-            previewParams.out = if (m.lut) LogRenderer.OUT_709 else prof
+            previewParams.useLook = m.lut && r.hasLook && !prof.sdr
+            previewParams.lutIn = prof.out
+            previewParams.out = if (m.lut) builtin else prof.out
             previewParams.tools = true
             previewParams.zebra = m.zebra
             previewParams.peaking = m.peaking
@@ -407,11 +426,11 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, cfg.name + ".mp4")
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/AppleLogCam/" + if (cfg.folder.isEmpty()) "" else "${cfg.folder}/")
+                put(MediaStore.Video.Media.RELATIVE_PATH, GalleryPanel.BASE + if (cfg.folder.isEmpty()) "" else "${cfg.folder}/")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("Não consegui criar o arquivo em Movies/AppleLogCam")
+                ?: throw IllegalStateException("Não consegui criar o arquivo em ${GalleryPanel.BASE}")
             createdUri = uri
             val descriptor = context.contentResolver.openFileDescriptor(uri, "rw")
                 ?: throw IllegalStateException("Não consegui abrir o arquivo para escrita")
@@ -426,8 +445,10 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             val s = MuxerSink(muxer, if (audioEnc != null) 2 else 1)
             sink = s
 
-            val burn = cfg.burnLut && renderer?.hasLut == true
-            val sdr = cfg.profile == Profile.REC709 || burn
+            // "Monitor + arquivo": o clipe sai com a mesma imagem do monitor (look, LUT ou renderização interna).
+            val burn = cfg.burnLut
+            val sdr = cfg.profile.sdr || burn
+            val rr = renderer
             val venc = VideoEncoder(
                 encW, encH, fps, cfg.bitrate,
                 if (sdr) MediaFormat.COLOR_STANDARD_BT709 else MediaFormat.COLOR_STANDARD_BT2020,
@@ -437,9 +458,12 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             videoEncoder = venc
             eglEncoder = e.createWindowSurface(venc.inputSurface, tagHlg = !sdr)
 
-            recordParams.out = LogRenderer.outFor(cfg.profile)
-            recordParams.useLut = burn
-            recordParams.lutIn = LogRenderer.outFor(cfg.profile)
+            recordParams.out = if (burn && !cfg.profile.sdr) {
+                if (monitor.arriLook) LogRenderer.OUT_ARRI709 else LogRenderer.OUT_709
+            } else cfg.profile.out
+            recordParams.useLut = burn && rr?.hasLut == true
+            recordParams.useLook = burn && rr?.hasLook == true && !cfg.profile.sdr
+            recordParams.lutIn = cfg.profile.out
             recordParams.tools = false
             recordParams.mag = 1f
 
