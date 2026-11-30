@@ -1807,7 +1807,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             setOnClickListener {
                 val cm = getSystemService(ClipboardManager::class.java)
                 cm?.setPrimaryClip(ClipData.newPlainText("Arri Cam DR", r.report()))
-                overlay.flash("DADOS COPIADOS")
+                this@MainActivity.overlay.flash("DADOS COPIADOS")
             }
         })
         row.addView(text("REFAZER", 11f, Ui.AMBER, Ui.COND, 0.16f).apply {
