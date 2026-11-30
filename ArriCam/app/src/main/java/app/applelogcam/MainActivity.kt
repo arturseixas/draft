@@ -4,6 +4,8 @@ import android.Manifest
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -139,6 +141,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private var currentLook: CubeLut? = null
     private var barsPortrait: Boolean? = null
     private var askedMedia = false
+    private lateinit var drBanner: LinearLayout
+    private lateinit var drText: TextView
+    private lateinit var drLeft: TextView
+    private lateinit var drRight: TextView
+    private lateinit var drPanel: FrameLayout
+    private var drIntro = false
     private lateinit var scaleDetector: ScaleGestureDetector
     private lateinit var gestureDetector: GestureDetector
 
@@ -162,6 +170,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
 
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
             when {
+                drPanel.visibility == View.VISIBLE -> drPanel.visibility = View.GONE
+                drBanner.visibility == View.VISIBLE -> cancelDr()
                 gallery.isOpen -> gallery.back()
                 settingsPanel.visibility == View.VISIBLE -> closeSettings()
                 openParam != null -> closeDial()
@@ -306,7 +316,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         recRow.addView(recLabel, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dpi(6) })
         recRow.addView(timecode, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dpi(14) })
         clipLabel = text("", 10f, Ui.DIM, Ui.MONO, 0.08f)
-        left.addView(recRow)
+        left.addView(recRow, LinearLayout.LayoutParams(WRAP, WRAP))
         left.addView(clipLabel, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(4) })
         topBar.addView(left, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -442,6 +452,46 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         }
         root.addView(settingsPanel, FrameLayout.LayoutParams(MATCH, MATCH))
 
+        // ---- teste de alcance dinâmico: aviso com progresso e tela de resultado
+        drBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = outline(14f, Ui.LINE, Ui.PANEL)
+            setPadding(dpi(20), dpi(14), dpi(20), dpi(14))
+            visibility = View.GONE
+            isClickable = true
+        }
+        drBanner.addView(text("ALCANCE DINÂMICO", 11f, Ui.AMBER, Ui.COND, 0.3f))
+        drText = text("", 14f, Ui.CREAM, Ui.COND_REG, 0.02f).apply {
+            gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.2f)
+        }
+        drBanner.addView(drText, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(8) })
+        val drRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        drLeft = text("CANCELAR", 11f, Ui.CREAM, Ui.COND, 0.16f).apply {
+            background = outline(6f)
+            setPadding(dpi(14), dpi(8), dpi(14), dpi(8))
+            setOnClickListener { cancelDr() }
+        }
+        drRight = text("INICIAR", 11f, Ui.AMBER, Ui.COND, 0.16f).apply {
+            background = outline(6f, Ui.AMBER)
+            setPadding(dpi(14), dpi(8), dpi(14), dpi(8))
+        }
+        drRow.addView(drLeft)
+        drRow.addView(drRight, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dpi(10) })
+        drBanner.addView(drRow, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(12) })
+        root.addView(drBanner, FrameLayout.LayoutParams(WRAP, WRAP))
+
+        drPanel = FrameLayout(this).apply {
+            setBackgroundColor(0xF20B0B0C.toInt())
+            visibility = View.GONE
+            isClickable = true
+        }
+        root.addView(drPanel, FrameLayout.LayoutParams(MATCH, MATCH))
+
         // ---- galeria (tela cheia)
         gallery = GalleryPanel(this, settings, { overlay.flash(it) }) {
             loadThumb()
@@ -492,6 +542,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             place(rightBar, 0, 0, maxOf(w - (li + cwi), dpi(96)), MATCH, Gravity.TOP or Gravity.END)
         }
         place(settingsPanel, li, ti, cwi, chi, Gravity.TOP or Gravity.START)
+        place(drPanel, li, ti, cwi, chi, Gravity.TOP or Gravity.START)
+        val bw = minOf(cwi - dpi(48), dpi(520))
+        place(drBanner, li + (cwi - bw) / 2, ti + dpi(84), bw, WRAP, Gravity.TOP or Gravity.START)
     }
 
     private fun lpl(w: Int, h: Int, l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0, weight: Float = 0f) =
@@ -726,6 +779,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         values.indices.minByOrNull { abs(values[it] - v) } ?: 0
 
     private fun openDial(p: Param) {
+        if (engine?.drActive == true) return
         if (openParam == p) {
             closeDial()
             return
@@ -954,6 +1008,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
 
     private fun toggleRecord() {
         val e = engine ?: return
+        if (e.drActive || drIntro) {
+            overlay.flash("TERMINE O TESTE DE ALCANCE DINÂMICO PRIMEIRO")
+            return
+        }
         recordButton.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         if (recording) {
             e.stopRecording()
@@ -1069,6 +1127,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         }
         if (look) settings.lookName = name else settings.lutName = name
         settings.save()
+        if (!look && name != null && settings.profile.sdr) {
+            overlay.flash("ATENÇÃO: PERFIL ${settings.profile.label} JÁ SAI PRONTO; A LUT VAI RENDERIZAR DE NOVO")
+        }
         if (!settings.lut) {
             settings.lut = true
             pushMonitor()
@@ -1157,6 +1218,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         }
         row(column, "Curva / perfil", Profile.entries.map { it.label }, settings.profile.ordinal, true) { i ->
             settings.profile = Profile.entries[i]
+            if (settings.profile.sdr && currentLut != null) {
+                overlay.flash("ATENÇÃO: A LUT DE EXIBIÇÃO VAI RECEBER REC.709, NÃO LOG")
+            }
         }
         column.addView(
             text("No editor: ${settings.profile.gamut}", 12f, Ui.DIM, Ui.MONO, 0.02f),
@@ -1248,6 +1312,24 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 12f, Ui.DIM, Ui.COND_REG, 0.02f
             ).apply { setLineSpacing(0f, 1.25f) },
             LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(10) }
+        )
+
+        section(column, "MEDIÇÃO")
+        column.addView(
+            text(
+                "Mede quantos stops o sensor segura com o perfil atual: o app trava o EI no mínimo, varre o obturador " +
+                    "de 1/4 s até o menor tempo em meio stop e calcula sinal e ruído num recorte central. Leva uns 20 s.",
+                12f, Ui.DIM, Ui.COND_REG, 0.02f
+            ).apply { setLineSpacing(0f, 1.25f) },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(8) }
+        )
+        column.addView(
+            text("MEDIR ALCANCE DINÂMICO", 11f, Ui.AMBER, Ui.COND, 0.16f).apply {
+                background = outline(6f, Ui.AMBER)
+                setPadding(dpi(12), dpi(8), dpi(12), dpi(8))
+                setOnClickListener { openDrIntro() }
+            },
+            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(10) }
         )
 
         section(column, "CLIPES")
@@ -1585,6 +1667,161 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     override fun onRecording(recording: Boolean) {
         setRecordingUi(recording)
         if (recording) closeSettings()
+    }
+
+    // ================================================================ teste de alcance dinâmico
+
+    private fun openDrIntro() {
+        if (recording) {
+            overlay.flash("PARE A GRAVAÇÃO PRIMEIRO")
+            return
+        }
+        closeSettings()
+        closeDial()
+        drIntro = true
+        drText.text = "Aponte para uma folha branca lisa, em luz de ambiente interno (sem sol direto),\n" +
+            "cobrindo o quadrado do meio. Celular apoiado e parado.\n" +
+            "No fim o app pede para tampar a lente com o dedo."
+        drLeft.text = "CANCELAR"
+        drRight.text = "INICIAR"
+        drRight.visibility = View.VISIBLE
+        drRight.setOnClickListener { startDr() }
+        drBanner.visibility = View.VISIBLE
+        showMeasureBox(true)
+    }
+
+    private fun showMeasureBox(on: Boolean) {
+        if (!on) {
+            overlay.measureW = 0f
+            overlay.measureH = 0f
+            return
+        }
+        val n = DrTest.PATCH.toFloat()
+        val portrait = (engine?.contentAspect() ?: 1.7f) < 1f
+        overlay.measureW = n / (if (portrait) size.height else size.width)
+        overlay.measureH = n / (if (portrait) size.width else size.height)
+    }
+
+    private fun startDr() {
+        val e = engine ?: return
+        drIntro = false
+        drRight.visibility = View.GONE
+        drText.text = "PREPARANDO…"
+        e.startDrTest(controls)
+    }
+
+    private fun cancelDr() {
+        drIntro = false
+        engine?.cancelDrTest()
+        drBanner.visibility = View.GONE
+        showMeasureBox(false)
+    }
+
+    override fun onDrProgress(text: String?, step: Int, total: Int, dark: Boolean) {
+        if (text == null) {
+            if (!drIntro) {
+                drBanner.visibility = View.GONE
+                showMeasureBox(false)
+            }
+            return
+        }
+        drBanner.visibility = View.VISIBLE
+        drText.text = text
+        drLeft.text = "CANCELAR"
+        if (dark) {
+            showMeasureBox(false)
+            drRight.text = "PULAR"
+            drRight.visibility = View.VISIBLE
+            drRight.setOnClickListener { engine?.skipDrDark() }
+            if (text.startsWith("AGORA")) drBanner.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        } else {
+            drRight.visibility = View.GONE
+        }
+    }
+
+    override fun onDrResult(result: DrResult) {
+        drIntro = false
+        drBanner.visibility = View.GONE
+        showMeasureBox(false)
+        engine?.updateControls(controls)
+        showDrResult(result)
+    }
+
+    private fun showDrResult(r: DrResult) {
+        val br = Locale.forLanguageTag("pt-BR")
+        drPanel.removeAllViews()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpi(24), dpi(14), dpi(24), dpi(18))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text("ALCANCE DINÂMICO", 16f, Ui.CREAM, Ui.COND, 0.3f))
+        header.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        header.addView(text("✕", 20f, Ui.CREAM, Ui.COND, 0f).apply {
+            setPadding(dpi(14), dpi(6), dpi(4), dpi(6))
+            setOnClickListener { drPanel.visibility = View.GONE }
+        })
+        col.addView(header)
+
+        if (r.valid) {
+            val big = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+            }
+            big.addView(text(String.format(br, "%.1f", r.drSnr1), 40f, Ui.AMBER, Ui.MONO_BOLD, 0f))
+            big.addView(text(" STOPS  (SNR 1)", 12f, Ui.DIM, Ui.COND, 0.16f), LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dpi(8) })
+            big.addView(View(this), LinearLayout.LayoutParams(dpi(24), 1))
+            big.addView(text(String.format(br, "%.1f", r.drSnr2), 26f, Ui.CREAM, Ui.MONO_BOLD, 0f))
+            big.addView(text(" STOPS LIMPOS  (SNR 2)", 12f, Ui.DIM, Ui.COND, 0.16f), LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dpi(5) })
+            col.addView(big, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(6) })
+        } else {
+            col.addView(text("Teste inválido: ${r.message}", 14f, Ui.RED, Ui.COND_REG, 0.02f),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(10) })
+        }
+
+        val graph = DrGraph(this).apply { result = r }
+        col.addView(graph, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = dpi(10) })
+
+        val notes = buildString {
+            append("Linha creme: sinal. Linha âmbar: ruído. Eixo X: stops abaixo do clip.\n")
+            if (r.valid) {
+                val clip = r.clipExposureNs
+                val clipTxt = if (clip >= 1e9 / 1.5) String.format(br, "%.2f s", clip / 1e9) else "1/${(1e9 / clip).toLong()}"
+                append("Clip em $clipTxt com EI ${r.iso}, entrada ${if (r.hlg) "HLG10" else "SDR"}.")
+                if (!r.slope.isNaN()) append(String.format(br, " Resposta do ISP: inclinação %.2f (1 = linear).", r.slope))
+                if (r.extrapolated1 || r.extrapolated2) append(" O ruído não chegou ao limite dentro da varredura: parte do valor é extrapolada.")
+                if (r.darkSigma.isNaN()) append(" Sem medição com a lente tampada.")
+                append(" O ISP do Pixel corta o ruído no preto e aplica redução de ruído, então a margem de erro é de uns ±0,5 stop.")
+            }
+        }
+        col.addView(text(notes, 11f, Ui.DIM, Ui.COND_REG, 0.02f).apply { setLineSpacing(0f, 1.2f) },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(8) })
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(text("COPIAR DADOS", 11f, Ui.CREAM, Ui.COND, 0.16f).apply {
+            background = outline(6f)
+            setPadding(dpi(12), dpi(8), dpi(12), dpi(8))
+            setOnClickListener {
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("Arri Cam DR", r.report()))
+                overlay.flash("DADOS COPIADOS")
+            }
+        })
+        row.addView(text("REFAZER", 11f, Ui.AMBER, Ui.COND, 0.16f).apply {
+            background = outline(6f, Ui.AMBER)
+            setPadding(dpi(12), dpi(8), dpi(12), dpi(8))
+            setOnClickListener {
+                drPanel.visibility = View.GONE
+                openDrIntro()
+            }
+        }, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dpi(10) })
+        col.addView(row, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(10) })
+
+        drPanel.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+        drPanel.visibility = View.VISIBLE
     }
 
     override fun onSaved(uri: Uri?, name: String) {

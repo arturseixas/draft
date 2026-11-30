@@ -55,7 +55,8 @@ class CamInfo(
     val hasFlash: Boolean,
     val manualSensor: Boolean,
     val maxAfRegions: Int,
-    val maxAeRegions: Int
+    val maxAeRegions: Int,
+    val maxFrameDurationNs: Long
 ) {
     val sizes: List<Size> = map.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
 
@@ -96,7 +97,9 @@ data class CamControls(
     val stabilization: Boolean = true,
     val sharpening: Boolean = false,
     val noiseReduction: Int = 1,
-    val antibanding: Int = CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_AUTO
+    val antibanding: Int = CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_AUTO,
+    /** Teste de alcance dinâmico: deixa a exposição passar do tempo do frame (o FPS cai durante o teste). */
+    val longExposure: Boolean = false
 ) {
     companion object {
         const val FOCUS_CONTINUOUS = 0
@@ -130,6 +133,9 @@ class CameraController(context: Context) {
     private var generation = 0
     private var callback: Callback? = null
     private var frameCount = 0
+
+    /** Chamado a cada frame com (timestamp do sensor, exposição em ns, ISO). Usado pelo teste de alcance dinâmico. */
+    @Volatile var resultListener: ((Long, Long, Int) -> Unit)? = null
 
     private val noRegion = arrayOf(MeteringRectangle(0, 0, 0, 0, MeteringRectangle.METERING_WEIGHT_DONT_CARE))
 
@@ -178,7 +184,8 @@ class CameraController(context: Context) {
                     hasFlash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
                     manualSensor = caps.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR),
                     maxAfRegions = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0,
-                    maxAeRegions = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
+                    maxAeRegions = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0,
+                    maxFrameDurationNs = ch.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION) ?: 100_000_000L
                 )
                 Log.i(LogRenderer.TAG, "câmera $id front=$front hlg10=$hlg logical=$logical zoom=$zoom")
             } catch (t: Throwable) {
@@ -378,9 +385,16 @@ class CameraController(context: Context) {
         } else {
             b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
             b.set(CaptureRequest.SENSOR_SENSITIVITY, c.iso.coerceIn(inf.isoRange.lower, inf.isoRange.upper))
-            val maxExp = minOf(inf.exposureRange.upper, frameNs)
-            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, c.exposureNs.coerceIn(inf.exposureRange.lower, maxExp))
-            b.set(CaptureRequest.SENSOR_FRAME_DURATION, frameNs)
+            if (c.longExposure) {
+                val maxExp = minOf(inf.exposureRange.upper, inf.maxFrameDurationNs)
+                val exp = c.exposureNs.coerceIn(inf.exposureRange.lower, maxExp)
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exp)
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(frameNs, exp))
+            } else {
+                val maxExp = minOf(inf.exposureRange.upper, frameNs)
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, c.exposureNs.coerceIn(inf.exposureRange.lower, maxExp))
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, frameNs)
+            }
         }
 
         b.set(
@@ -436,6 +450,12 @@ class CameraController(context: Context) {
 
     private val captureCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            resultListener?.let { l ->
+                val ts = result.get(CaptureResult.SENSOR_TIMESTAMP)
+                val e = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                val iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
+                if (ts != null && e != null) l(ts, e, iso ?: 0)
+            }
             if (++frameCount % 6 != 0) return
             val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: return
             val exp = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return

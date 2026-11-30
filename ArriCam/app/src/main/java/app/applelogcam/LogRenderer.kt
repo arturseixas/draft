@@ -8,6 +8,7 @@ import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.nio.IntBuffer
 import kotlin.math.pow
 
 /**
@@ -52,6 +53,8 @@ class LogRenderer {
         const val OUT_SLOG3 = 5
         const val OUT_VLOG = 6
         const val OUT_ARRI709 = 7
+        /** Sinal cru da câmera, sem conversão (leitura do teste de alcance dinâmico). */
+        const val OUT_RAW = 8
 
         fun outFor(p: Profile): Int = p.out
 
@@ -356,6 +359,10 @@ vec3 falseColor(vec3 refl, vec3 disp) {
 }
 
 void main() {
+    if (uOut == 8) {
+        fragColor = vec4(clamp(readSignal(vTex), 0.0, 1.0), 1.0);
+        return;
+    }
     vec3 refl = sceneLinear(readSignal(vTex));
     vec3 col;
     if (uUseLook == 1 || uUseLut == 1) {
@@ -424,6 +431,47 @@ void main() {
     private val slots = arrayOf(Slot(), Slot())
     val hasLut get() = slots[0].loaded
     val hasLook get() = slots[1].loaded
+
+    private var fbo = 0
+    private var fboTex = 0
+    private var fboSize = 0
+    private val measureParams = Params().apply { out = OUT_RAW }
+
+    /**
+     * Desenha o sinal cru de um recorte n×n num framebuffer RGB10_A2 e lê os pixels (10 bits por canal).
+     * [texMatrix] escolhe o recorte no buffer da câmera.
+     */
+    fun measure(texMatrix: FloatArray, input: Input, n: Int, out: IntBuffer) {
+        if (fbo == 0 || fboSize != n) {
+            if (fbo != 0) {
+                GLES30.glDeleteFramebuffers(1, intArrayOf(fbo), 0)
+                GLES20.glDeleteTextures(1, intArrayOf(fboTex), 0)
+            }
+            val t = IntArray(1)
+            GLES20.glGenTextures(1, t, 0)
+            fboTex = t[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTex)
+            GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGB10_A2, n, n, 0,
+                GLES20.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, null
+            )
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+            val f = IntArray(1)
+            GLES30.glGenFramebuffers(1, f, 0)
+            fbo = f[0]
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, fboTex, 0)
+            val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+            if (status != GLES30.GL_FRAMEBUFFER_COMPLETE) Log.w(TAG, "FBO de medição incompleto: 0x${Integer.toHexString(status)}")
+            fboSize = n
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
+        draw(texMatrix, input, measureParams, 0, 0, n, n)
+        out.position(0)
+        GLES30.glReadPixels(0, 0, n, n, GLES20.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, out)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+    }
 
     private val posBuf: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
     private val texBuf: FloatBuffer = floatBuffer(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f))
@@ -589,6 +637,11 @@ void main() {
     fun release() {
         if (program != 0) GLES20.glDeleteProgram(program)
         GLES20.glDeleteTextures(3, intArrayOf(texId, slots[0].tex, slots[1].tex), 0)
+        if (fbo != 0) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(fbo), 0)
+            GLES20.glDeleteTextures(1, intArrayOf(fboTex), 0)
+            fbo = 0
+        }
         program = 0
     }
 

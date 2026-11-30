@@ -18,6 +18,10 @@ import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
 import android.view.Surface
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.IntBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -53,6 +57,9 @@ class CaptureEngine(private val context: Context, private val listener: Listener
         fun onError(message: String)
         fun onRecording(recording: Boolean)
         fun onSaved(uri: Uri?, name: String)
+        /** Progresso do teste de alcance dinâmico; [text] null quando o teste acabou ou foi cancelado. */
+        fun onDrProgress(text: String?, step: Int, total: Int, dark: Boolean)
+        fun onDrResult(result: DrResult)
     }
 
     companion object {
@@ -113,6 +120,16 @@ class CaptureEngine(private val context: Context, private val listener: Listener
 
     @Volatile private var released = false
 
+    // Teste de alcance dinâmico
+    @Volatile private var drTest: DrTest? = null
+    private var drBase: CamControls? = null
+    private val drResults = ConcurrentHashMap<Long, Long>()
+    private val drBuf: IntBuffer = ByteBuffer.allocateDirect(DrTest.PATCH * DrTest.PATCH * 4)
+        .order(ByteOrder.nativeOrder()).asIntBuffer()
+    private val drPixels = IntArray(DrTest.PATCH * DrTest.PATCH)
+    private val drMatrix = FloatArray(16)
+    val drActive get() = drTest != null
+
     // ---------------------------------------------------------------- ciclo de vida
 
     fun start(previewSurface: Surface, front: Boolean, height: Int, fps: Int, controls: CamControls) {
@@ -121,6 +138,15 @@ class CaptureEngine(private val context: Context, private val listener: Listener
                 displayDeg = currentDisplayDegrees()
                 displayManager?.registerDisplayListener(displayListener, gl)
                 cameras = camera.listCameras()
+                camera.resultListener = { ts, exp, _ ->
+                    if (drTest != null) {
+                        drResults[ts] = exp
+                        if (drResults.size > 90) {
+                            val cut = drResults.keys.sorted().take(drResults.size - 60)
+                            for (k in cut) drResults.remove(k)
+                        }
+                    }
+                }
 
                 val e = EglCore()
                 egl = e
@@ -362,6 +388,8 @@ class CaptureEngine(private val context: Context, private val listener: Listener
                 e.swap(pv)
             }
 
+            drTest?.let { t -> runDr(t, ts, sz, r) }
+
             val enc = eglEncoder
             if (recording && enc != null) {
                 if (baseTsNs < 0) baseTsNs = ts
@@ -410,7 +438,7 @@ class CaptureEngine(private val context: Context, private val listener: Listener
     // ---------------------------------------------------------------- gravação (thread gl)
 
     private fun beginRecording(cfg: RecordConfig) {
-        if (recording || released) return
+        if (recording || released || drTest != null) return
         val e = egl ?: return
         val inf = info ?: return
         val sz = size
@@ -525,6 +553,120 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             } catch (t: Throwable) {
                 Log.w(TAG, "MediaStore: ${t.message}")
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- teste de alcance dinâmico (thread gl)
+
+    /** Começa a varredura. [base] são os controles atuais, devolvidos à câmera no fim. */
+    fun startDrTest(base: CamControls) {
+        gl.post {
+            if (recording || released || drTest != null) return@post
+            val inf = info ?: return@post
+            if (!inf.manualSensor) {
+                postError("Essa câmera não aceita exposição manual; o teste precisa dela")
+                return@post
+            }
+            val longest = minOf(250_000_000L, inf.exposureRange.upper, inf.maxFrameDurationNs)
+            val ex = DrTest.sweep(longest, inf.exposureRange.lower)
+            val t = DrTest(ex, inf.isoRange.lower, inf.hlg10)
+            drBase = base
+            drResults.clear()
+            drTest = t
+            requestDrExposure(t, ex[0])
+            postDrProgress(t)
+        }
+    }
+
+    fun cancelDrTest() {
+        gl.post {
+            if (drTest == null) return@post
+            drTest = null
+            drBase?.let { camera.update(it) }
+            main.post { listener.onDrProgress(null, 0, 0, false) }
+        }
+    }
+
+    /** Pula a medição com a lente tampada (o resultado sai sem o desconto do preto). */
+    fun skipDrDark() {
+        gl.post {
+            val t = drTest ?: return@post
+            if (t.phase == DrTest.Phase.DARK_WAIT || t.phase == DrTest.Phase.DARK) {
+                t.skipDark()
+                finishDr(t)
+            }
+        }
+    }
+
+    private fun requestDrExposure(t: DrTest, exp: Long) {
+        val base = drBase ?: CamControls()
+        camera.update(
+            base.copy(
+                aeAuto = false, aeLock = false, iso = t.iso, exposureNs = exp,
+                longExposure = true, stabilization = false, torch = false
+            )
+        )
+    }
+
+    private fun postDrProgress(t: DrTest) {
+        val total = t.exposures.size
+        val text = when (t.phase) {
+            DrTest.Phase.SWEEP -> {
+                val e = t.exposures[t.step.coerceAtMost(total - 1)]
+                val den = 1e9 / e
+                val label = if (den < 1.5) String.format(java.util.Locale.US, "%.2f s", e / 1e9) else "1/${den.toLong()}"
+                "MEDINDO ${t.step + 1}/$total · $label · NÃO MEXA"
+            }
+            DrTest.Phase.DARK_WAIT -> "AGORA TAPE A LENTE COM O DEDO"
+            DrTest.Phase.DARK -> "MEDINDO O PRETO…"
+            DrTest.Phase.DONE -> "CALCULANDO…"
+        }
+        val dark = t.phase == DrTest.Phase.DARK_WAIT || t.phase == DrTest.Phase.DARK
+        main.post { listener.onDrProgress(text, t.step, total, dark) }
+    }
+
+    private fun runDr(t: DrTest, ts: Long, sz: Size, r: LogRenderer) {
+        // recorte central do buffer da câmera, um texel por pixel
+        val n = DrTest.PATCH
+        java.util.Arrays.fill(drMatrix, 0f)
+        drMatrix[0] = n.toFloat() / sz.width
+        drMatrix[5] = n.toFloat() / sz.height
+        drMatrix[10] = 1f
+        drMatrix[12] = 0.5f - n / (2f * sz.width)
+        drMatrix[13] = 0.5f - n / (2f * sz.height)
+        drMatrix[15] = 1f
+        r.measure(drMatrix, input, n, drBuf)
+        drBuf.position(0)
+        drBuf.get(drPixels)
+        val exp = drResults.remove(ts) ?: 0L
+        when (t.phase) {
+            DrTest.Phase.SWEEP -> {
+                if (t.onSweepFrame(drPixels, exp)) {
+                    if (t.phase == DrTest.Phase.SWEEP) requestDrExposure(t, t.exposures[t.step])
+                    postDrProgress(t)
+                }
+            }
+            DrTest.Phase.DARK_WAIT, DrTest.Phase.DARK -> {
+                val before = t.phase
+                if (t.onDarkFrame(drPixels)) finishDr(t)
+                else if (t.phase != before) postDrProgress(t)
+            }
+            DrTest.Phase.DONE -> finishDr(t)
+        }
+    }
+
+    private fun finishDr(t: DrTest) {
+        if (drTest !== t) return
+        drTest = null
+        val result = try {
+            t.compute()
+        } catch (e: Throwable) {
+            DrResult(false, "Erro no cálculo: ${e.message}")
+        }
+        drBase?.let { camera.update(it) }
+        main.post {
+            listener.onDrProgress(null, 0, 0, false)
+            listener.onDrResult(result)
         }
     }
 

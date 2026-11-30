@@ -359,6 +359,11 @@ class OverlayView(context: Context) : View(context) {
         set(v) { field = v; invalidate() }
     var assist = false
         set(v) { field = v; invalidate() }
+    /** Lado do quadrado medido no teste de alcance dinâmico, como fração da largura/altura do quadro (0 = escondido). */
+    var measureW = 0f
+        set(v) { field = v; invalidate() }
+    var measureH = 0f
+        set(v) { field = v; invalidate() }
 
     private var fx = 0f
     private var fy = 0f
@@ -487,6 +492,17 @@ class OverlayView(context: Context) : View(context) {
 
         if (assist) {
             canvas.drawText("FOCUS ASSIST  3×", content.centerX(), content.top + context.dp(76f), smallText.apply { alpha = 255 })
+        }
+
+        if (measureW > 0f && measureH > 0f) {
+            val hw = content.width() * measureW / 2f
+            val hh = content.height() * measureH / 2f
+            val cx = content.centerX()
+            val cy = content.centerY()
+            focus.alpha = 255
+            canvas.drawRect(cx - hw, cy - hh, cx + hw, cy + hh, focus)
+            smallText.alpha = 255
+            canvas.drawText("ÁREA MEDIDA", cx, cy + hh + context.dp(16f), smallText)
         }
 
         if (recording) {
