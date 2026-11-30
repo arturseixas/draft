@@ -130,7 +130,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private lateinit var flipBtn: TextView
     private val toggles = LinkedHashMap<String, TextView>()
     private lateinit var meter: AudioMeter
-    private lateinit var settingsPanel: FrameLayout
+    private lateinit var menu: CineMenu
     private lateinit var vertBtn: TextView
     private lateinit var leftGap: View
     private lateinit var leftSpacer: View
@@ -173,7 +173,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 drPanel.visibility == View.VISIBLE -> drPanel.visibility = View.GONE
                 drBanner.visibility == View.VISIBLE -> cancelDr()
                 gallery.isOpen -> gallery.back()
-                settingsPanel.visibility == View.VISIBLE -> closeSettings()
+                menu.isOpen -> menu.back()
                 openParam != null -> closeDial()
                 else -> finish()
             }
@@ -444,13 +444,16 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         rightBar.addView(vertBtn, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(10) })
         root.addView(rightBar, FrameLayout.LayoutParams(dpi(96), MATCH, Gravity.END))
 
-        // ---- menu de configurações (cobre o quadro)
-        settingsPanel = FrameLayout(this).apply {
-            setBackgroundColor(0xF20B0B0C.toInt())
-            visibility = View.GONE
-            isClickable = true
-        }
-        root.addView(settingsPanel, FrameLayout.LayoutParams(MATCH, MATCH))
+        // ---- menu (tela cheia, no jeito de câmera de cinema)
+        menu = CineMenu(
+            this,
+            categories = { menuModel() },
+            status = { menuStatus() },
+            isRecording = { recording },
+            flash = { overlay.flash(it) },
+            onClosed = { refreshAll() }
+        )
+        root.addView(menu, FrameLayout.LayoutParams(MATCH, MATCH))
 
         // ---- teste de alcance dinâmico: aviso com progresso e tela de resultado
         drBanner = LinearLayout(this).apply {
@@ -541,7 +544,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             place(leftBar, 0, 0, maxOf(li, dpi(84)), MATCH, Gravity.TOP or Gravity.START)
             place(rightBar, 0, 0, maxOf(w - (li + cwi), dpi(96)), MATCH, Gravity.TOP or Gravity.END)
         }
-        place(settingsPanel, li, ti, cwi, chi, Gravity.TOP or Gravity.START)
         place(drPanel, li, ti, cwi, chi, Gravity.TOP or Gravity.START)
         val bw = minOf(cwi - dpi(48), dpi(520))
         place(drBanner, li + (cwi - bw) / 2, ti + dpi(84), bw, WRAP, Gravity.TOP or Gravity.START)
@@ -595,6 +597,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 layoutChrome()
             }, delay)
         }
+        ui.postDelayed({ menu.rebuild() }, 300L)
     }
 
     private fun toggleVertical() {
@@ -1136,7 +1139,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             refreshToggles()
         }
         if (look) loadSelectedLook() else loadSelectedLut()
-        if (settingsPanel.visibility == View.VISIBLE) buildSettings()
+        if (menu.isOpen) menu.refresh()
     }
 
     /** Depois de importar: a LUT vira transformação de exibição ou look criativo? */
@@ -1150,7 +1153,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 val pos = (d as AlertDialog).listView.checkedItemPosition
                 selectLut(name, look = pos == 1)
             }
-            .setNegativeButton("SÓ IMPORTAR") { _, _ -> if (settingsPanel.visibility == View.VISIBLE) buildSettings() }
+            .setNegativeButton("SÓ IMPORTAR") { _, _ -> if (menu.isOpen) menu.refresh() }
             .show()
     }
 
@@ -1180,297 +1183,299 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
 
     private fun openSettings() {
         closeDial()
-        buildSettings()
-        settingsPanel.visibility = View.VISIBLE
+        menu.open()
     }
 
     private fun closeSettings() {
-        settingsPanel.visibility = View.GONE
+        menu.close()
     }
 
-    private fun buildSettings() {
-        settingsPanel.removeAllViews()
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(text("ARRI CAM", 18f, Ui.CREAM, Ui.COND, 0.3f))
-        header.addView(text("MENU", 12f, Ui.DIM, Ui.COND, 0.3f), LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dpi(12) })
-        header.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        header.addView(text("✕", 20f, Ui.CREAM, Ui.COND, 0f).apply {
-            setPadding(dpi(14), dpi(6), dpi(4), dpi(6))
-            setOnClickListener { closeSettings() }
-        })
-        settingsPanel.addView(header, FrameLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dpi(24), dpi(12), dpi(24), 0) })
+    // ---- conteúdo do menu
 
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dpi(24), 0, dpi(24), dpi(24))
-        }
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
-        scroll.addView(column)
-        settingsPanel.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH).apply { topMargin = dpi(52) })
-
-        section(column, "GRAVAÇÃO")
-        row(column, "Resolução", listOf("4K UHD", "HD 1080"), if (settings.height >= 2160) 0 else 1, true) { i ->
-            settings.height = if (i == 0) 2160 else 1080
-            reconfigure()
-        }
-        row(column, "Curva / perfil", Profile.entries.map { it.label }, settings.profile.ordinal, true) { i ->
-            settings.profile = Profile.entries[i]
-            if (settings.profile.sdr && currentLut != null) {
-                overlay.flash("ATENÇÃO: A LUT DE EXIBIÇÃO VAI RECEBER REC.709, NÃO LOG")
-            }
-        }
-        column.addView(
-            text("No editor: ${settings.profile.gamut}", 12f, Ui.DIM, Ui.MONO, 0.02f),
-            LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dpi(4) }
-        )
-        row(column, "Bitrate (Mb/s)", BITRATES.map { "$it" }, BITRATES.indexOf(settings.bitrateMbps).coerceAtLeast(0), true) { i ->
-            settings.bitrateMbps = BITRATES[i]
-        }
-        row(column, "Áudio", listOf("LIGADO", "DESLIGADO"), if (settings.audio) 0 else 1, true) { i ->
-            settings.audio = i == 0
-        }
-
-        section(column, "IMAGEM")
-        row(column, "Estabilização", listOf("LIGADA", "DESLIGADA"), if (settings.stabilization) 0 else 1, false) { i ->
-            settings.stabilization = i == 0
-            controls = controls.copy(stabilization = settings.stabilization)
-            pushControls()
-        }
-        row(column, "Nitidez", listOf("DESLIGADA", "LIGADA"), if (settings.sharpening) 1 else 0, false) { i ->
-            settings.sharpening = i == 1
-            controls = controls.copy(sharpening = settings.sharpening)
-            pushControls()
-        }
-        row(column, "Redução de ruído", listOf("DESLIGADA", "BAIXA", "ALTA"), settings.noiseReduction, false) { i ->
-            settings.noiseReduction = i
-            controls = controls.copy(noiseReduction = i)
-            pushControls()
-        }
-        row(column, "Anti-flicker", listOf("OFF", "50 HZ", "60 HZ", "AUTO"), settings.antibanding, false) { i ->
-            settings.antibanding = i
-            controls = controls.copy(antibanding = i)
-            pushControls()
-        }
-
-        section(column, "MONITOR")
-        val viewIdx = if (!settings.lut) 2 else settings.look.coerceIn(0, 1)
-        row(column, "Renderização", listOf("ARRI (EMULAÇÃO)", "REC.709 SIMPLES", "DESLIGADA (LOG)"), viewIdx, false) { i ->
-            settings.lut = i != 2
-            if (i != 2) settings.look = i
-        }
-        val zebraIdx = if (!settings.zebra) 0 else ZEBRA_LEVELS.indexOf(settings.zebraLevel).coerceAtLeast(0) + 1
-        row(column, "Zebra", listOf("OFF") + ZEBRA_LEVELS.map { "$it%" }, zebraIdx, false) { i ->
-            settings.zebra = i > 0
-            if (i > 0) settings.zebraLevel = ZEBRA_LEVELS[i - 1]
-        }
-        row(column, "Focus peaking", listOf("DESLIGADO", "LIGADO"), if (settings.peaking) 1 else 0, false) { i ->
-            settings.peaking = i == 1
-        }
-        row(column, "False color", listOf("DESLIGADO", "LIGADO"), if (settings.falseColor) 1 else 0, false) { i ->
-            settings.falseColor = i == 1
-        }
-        row(column, "Grade", listOf("OFF", "TERÇOS"), if (settings.grid) 1 else 0, false) { i ->
-            settings.grid = i == 1
-        }
-        row(column, "Linhas de corte", FRAME_LINES.map { it.second }, settings.frameLine, false) { i ->
-            settings.frameLine = i
-        }
-        row(column, "Obturador em", listOf("ÂNGULO", "VELOCIDADE"), if (settings.shutterAngle) 0 else 1, false) { i ->
-            settings.shutterAngle = i == 0
-        }
-
-        section(column, "LUTS")
-        row(column, "Aplicar em", listOf("SÓ MONITOR", "MONITOR + ARQUIVO"), if (settings.lutBurn) 1 else 0, true) { i ->
-            settings.lutBurn = i == 1
-        }
-        val names = lutStore.list()
-        subhead(column, "LUT DE EXIBIÇÃO  ·  LOG → REC.709")
-        lutItem(column, "INTERNA (RENDERIZAÇÃO ACIMA)", null, look = false)
-        for (n in names) lutItem(column, n, n, look = false)
-        subhead(column, "LOOK CRIATIVO  ·  LOG → LOG")
-        lutItem(column, "NENHUM", null, look = true)
-        for (n in names) lutItem(column, n, n, look = true)
-        column.addView(
-            text("+ IMPORTAR LUT (.CUBE)", 11f, Ui.AMBER, Ui.COND, 0.16f).apply {
-                background = outline(6f, Ui.AMBER)
-                setPadding(dpi(12), dpi(8), dpi(12), dpi(8))
-                setOnClickListener { importLut() }
-            },
-            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(12) }
-        )
-        column.addView(
-            text(
-                "A ordem é a da ciência de cor REVEAL da ARRI: sinal log → look (log → log) → transformação de exibição. " +
-                    "Para a imagem oficial da ARRI, grave em ARRI LOGC4 e importe como LUT de exibição a " +
-                    "ARRI_LogC4-to-Gamma24_Rec709-D65_v1_33.cube, do pacote de LUTs da ALEXA 35 (grátis no site da ARRI). " +
-                    "Os looks da ARRI Look Library para LogC4 entram como look criativo. " +
-                    "A LUT recebe o sinal do perfil escolhido, então use LUTs feitas para esse perfil. " +
-                    "Em \"Monitor + arquivo\" o clipe sai com a imagem do monitor e marcado como Rec.709.",
-                12f, Ui.DIM, Ui.COND_REG, 0.02f
-            ).apply { setLineSpacing(0f, 1.25f) },
-            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(10) }
-        )
-
-        section(column, "MEDIÇÃO")
-        column.addView(
-            text(
-                "Mede quantos stops o sensor segura com o perfil atual: o app trava o EI no mínimo, varre o obturador " +
-                    "de 1/4 s até o menor tempo em meio stop e calcula sinal e ruído num recorte central. Leva uns 20 s.",
-                12f, Ui.DIM, Ui.COND_REG, 0.02f
-            ).apply { setLineSpacing(0f, 1.25f) },
-            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(8) }
-        )
-        column.addView(
-            text("MEDIR ALCANCE DINÂMICO", 11f, Ui.AMBER, Ui.COND, 0.16f).apply {
-                background = outline(6f, Ui.AMBER)
-                setPadding(dpi(12), dpi(8), dpi(12), dpi(8))
-                setOnClickListener { openDrIntro() }
-            },
-            LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(10) }
-        )
-
-        section(column, "CLIPES")
-        val folderRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dpi(9), 0, dpi(9))
-        }
-        val folderName = if (settings.recordFolder.isEmpty()) "SEM PASTA" else settings.recordFolder
-        folderRow.addView(text("Pasta de gravação", 14f, Ui.CREAM, Ui.COND_REG, 0.02f), LinearLayout.LayoutParams(0, WRAP, 1f))
-        folderRow.addView(text(folderName, 11f, Ui.AMBER, Ui.MONO_BOLD, 0.04f))
-        folderRow.addView(text("GALERIA", 11f, Ui.CREAM, Ui.COND, 0.16f).apply {
-            background = outline(6f)
-            setPadding(dpi(12), dpi(7), dpi(12), dpi(7))
-            setOnClickListener { openGallery() }
-        }, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dpi(10) })
-        column.addView(folderRow)
-        column.addView(
-            text(
-                "Os clipes vão para Movies/ArriCam/<pasta> com nome de rolo e clipe (A001C001…). " +
-                    "Na galeria, toque longo numa pasta escolhe onde gravar, renomeia ou apaga. " +
-                    "Os perfis log saem marcados como BT.2020 HLG porque o Android não tem rótulo para LogC4 e afins: " +
-                    "no editor, defina a entrada do clipe pelo perfil (ex.: ARRI LogC4/AWG4). " +
-                    "O HLG10 do sensor alimenta as curvas, então a faixa dinâmica é a do Pixel.",
-                12f, Ui.DIM, Ui.COND_REG, 0.02f
-            ).apply { setLineSpacing(0f, 1.25f) },
-            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dpi(8) }
-        )
-        val reset = text("ZERAR CONTADOR (PRÓXIMO: ${clipName()})", 11f, Ui.CREAM, Ui.COND, 0.14f).apply {
-            background = outline(6f)
-            setPadding(dpi(12), dpi(8), dpi(12), dpi(8))
-        }
-        reset.setOnClickListener {
-            settings.clip = 1
-            settings.save()
-            reset.text = "ZERAR CONTADOR (PRÓXIMO: ${clipName()})"
-            refreshClipLabel()
-        }
-        column.addView(reset, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(12) })
-    }
-
-    private fun subhead(column: LinearLayout, title: String) {
-        column.addView(text(title, 10f, Ui.DIM, Ui.COND, 0.22f), LinearLayout.LayoutParams(WRAP, WRAP).apply {
-            topMargin = dpi(14)
-            bottomMargin = dpi(2)
-        })
-    }
-
-    private fun lutItem(column: LinearLayout, label: String, name: String?, look: Boolean) {
-        val sel = (if (look) settings.lookName else settings.lutName) == name
-        val r = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dpi(8), 0, dpi(8))
-            setOnClickListener { selectLut(name, look) }
-        }
-        r.addView(text(if (sel) "●" else "○", 13f, if (sel) Ui.AMBER else Ui.DIM, Ui.MONO, 0f), LinearLayout.LayoutParams(dpi(24), WRAP))
-        r.addView(text(label, 13f, if (sel) Ui.AMBER else Ui.CREAM, Ui.MONO, 0.02f), LinearLayout.LayoutParams(0, WRAP, 1f))
-        if (name != null) {
-            r.addView(text("✕", 15f, Ui.DIM, Ui.COND, 0f).apply {
-                setPadding(dpi(14), dpi(4), dpi(6), dpi(4))
-                setOnClickListener {
-                    AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("Remover a LUT \"$name\"?")
-                        .setPositiveButton("REMOVER") { _, _ ->
-                            lutStore.delete(name)
-                            if (settings.lutName == name) selectLut(null, look = false)
-                            if (settings.lookName == name) selectLut(null, look = true)
-                            buildSettings()
-                        }
-                        .setNegativeButton("CANCELAR", null)
-                        .show()
-                }
-            })
-        }
-        column.addView(r)
-    }
-
-    private fun section(column: LinearLayout, title: String) {
-        column.addView(text(title, 11f, Ui.AMBER, Ui.COND, 0.3f), LinearLayout.LayoutParams(WRAP, WRAP).apply {
-            topMargin = dpi(22)
-            bottomMargin = dpi(6)
-        })
-        column.addView(View(this).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH, dpi(1)))
-    }
-
-    private fun row(
-        column: LinearLayout,
+    /** Escolha que salva, aplica no monitor e atualiza a tela depois de mudar. */
+    private fun pick(
         label: String,
-        options: List<String>,
-        selected: Int,
-        needsStandby: Boolean,
+        help: String,
+        options: () -> List<String>,
+        selected: () -> Int,
+        standby: Boolean = false,
+        enabled: () -> Boolean = { true },
         onSelect: (Int) -> Unit
-    ) {
-        // Em pé não cabe rótulo e opções na mesma linha: as opções descem e rolam na horizontal.
-        val portrait = root.height > root.width
-        val r = LinearLayout(this).apply {
-            orientation = if (portrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            gravity = if (portrait) Gravity.START else Gravity.CENTER_VERTICAL
-            setPadding(0, dpi(9), 0, dpi(9))
-        }
-        r.addView(
-            text(label, 14f, Ui.CREAM, Ui.COND_REG, 0.02f),
-            if (portrait) LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = dpi(6) }
-            else LinearLayout.LayoutParams(0, WRAP, 1f)
-        )
-        val seg = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val views = ArrayList<TextView>()
-        fun style(sel: Int) {
-            for ((i, v) in views.withIndex()) {
-                val on = i == sel
-                v.setTextColor(if (on) Ui.AMBER else Ui.DIM)
-                v.background = if (on) outline(6f, Ui.AMBER) else null
-            }
-        }
-        for ((i, o) in options.withIndex()) {
-            val v = text(o, 11f, Ui.DIM, Ui.MONO_BOLD, 0.04f).apply {
-                gravity = Gravity.CENTER
-                setPadding(dpi(10), dpi(7), dpi(10), dpi(7))
-            }
-            v.setOnClickListener {
-                if (needsStandby && recording) {
-                    overlay.flash("PARE A GRAVAÇÃO PRIMEIRO")
-                    return@setOnClickListener
-                }
-                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                style(i)
-                onSelect(i)
-                settings.save()
-                pushMonitor()
-                refreshAll()
-            }
-            views += v
-            seg.addView(v, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dpi(4) })
-        }
-        style(selected)
-        val scroller = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        scroller.addView(seg)
-        r.addView(scroller, LinearLayout.LayoutParams(WRAP, WRAP))
-        column.addView(r)
+    ) = MChoice(label, help, options, selected, standby, enabled) { i ->
+        onSelect(i)
+        settings.save()
+        pushMonitor()
+        refreshAll()
     }
+
+    private fun onOff(label: String, help: String, get: () -> Boolean, set: (Boolean) -> Unit) =
+        pick(label, help, { listOf("OFF", "ON") }, { if (get()) 1 else 0 }) { i -> set(i == 1) }
+
+    private fun freeMinutes(): Long {
+        val free = try { StatFs(Environment.getExternalStorageDirectory().path).availableBytes } catch (_: Throwable) { 0L }
+        return free * 8L / (settings.bitrateMbps * 1_000_000L + 192_000L) / 60L
+    }
+
+    private fun menuStatus(): String {
+        val exp = if (controls.aeAuto) lastExp else controls.exposureNs
+        val iso = if (controls.aeAuto) lastIso else controls.iso
+        val wb = WB_OPTIONS.firstOrNull { it.mode == controls.awbMode }?.label ?: "AUTO"
+        val bat = try {
+            getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        } catch (_: Throwable) { -1 }
+        val res = if (size.height >= 2160) "4K" else "HD"
+        return "$res ${fps}P   ${shutterLabel(exp)}   EI ${if (iso > 0) iso else "—"}   $wb   ${settings.profile.label}   BAT $bat%"
+    }
+
+    private fun lutRole(name: String) = buildList {
+        if (settings.lutName == name) add("DISPLAY")
+        if (settings.lookName == name) add("LOOK")
+    }.joinToString(" + ")
+
+    private fun confirmDeleteLut(name: String) {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Remover a LUT \"$name\"?")
+            .setPositiveButton("REMOVER") { _, _ ->
+                lutStore.delete(name)
+                if (settings.lutName == name) selectLut(null, look = false)
+                if (settings.lookName == name) selectLut(null, look = true)
+                menu.refresh()
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    private fun menuModel(): List<MCategory> = listOf(
+        MCategory("RECORDING") {
+            listOf(
+                pick(
+                    "PROJECT FPS", "Quadros por segundo da gravação. 24 é o padrão de cinema.",
+                    { info?.supportedFps(size)?.map { "$it FPS" } ?: listOf("$fps FPS") },
+                    { info?.supportedFps(size)?.indexOf(fps)?.coerceAtLeast(0) ?: 0 },
+                    standby = true
+                ) { i -> info?.supportedFps(size)?.getOrNull(i)?.let { if (it != fps) changeFps(it) } },
+                pick(
+                    "SENSOR MODE", "Resolução gravada. 4K usa o sensor inteiro em 3840×2160.",
+                    { listOf("4K UHD  3840×2160", "HD  1920×1080") }, { if (settings.height >= 2160) 0 else 1 },
+                    standby = true
+                ) { i ->
+                    settings.height = if (i == 0) 2160 else 1080
+                    reconfigure()
+                },
+                pick(
+                    "ASPECT", "Horizontal 16:9 ou vertical 9:16. No vertical a tela fica em pé e o arquivo sai em 2160×3840.",
+                    { listOf("16:9  LANDSCAPE", "9:16  PORTRAIT") }, { if (settings.vertical) 1 else 0 },
+                    standby = true
+                ) { i -> if ((i == 1) != settings.vertical) toggleVertical() },
+                MInfo("CODEC", "Formato do arquivo gravado.") { "HEVC MAIN10 · MP4" },
+                pick(
+                    "BITRATE", "Taxa de dados do vídeo. Mais alto guarda mais detalhe e ocupa mais espaço.",
+                    { BITRATES.map { "$it Mb/s" } }, { BITRATES.indexOf(settings.bitrateMbps).coerceAtLeast(0) },
+                    standby = true
+                ) { i -> settings.bitrateMbps = BITRATES[i] },
+                MInfo("REEL · CLIP", "Nome do próximo clipe, no padrão rolo + clipe.") { clipName() },
+                MAction("RESET CLIP COUNTER", "Volta a numeração dos clipes para C001.", { "" }) {
+                    settings.clip = 1
+                    settings.save()
+                    refreshClipLabel()
+                    overlay.flash("CONTADOR ZERADO · ${clipName()}")
+                }
+            )
+        },
+        MCategory("COLOR") {
+            val names = lutStore.list()
+            listOf(
+                pick(
+                    "RECORDING CURVE", "Curva log e gamut gravados no arquivo. LogC4/AWG4 é o espaço da ALEXA 35.",
+                    { Profile.entries.map { it.label } }, { settings.profile.ordinal },
+                    standby = true
+                ) { i ->
+                    settings.profile = Profile.entries[i]
+                    if (settings.profile.sdr && currentLut != null) {
+                        overlay.flash("ATENÇÃO: A LUT DE EXIBIÇÃO VAI RECEBER REC.709, NÃO LOG")
+                    }
+                },
+                MInfo("POST INPUT", "Espaço de cor para escolher na entrada do clipe no Resolve, Premiere ou Final Cut.") { settings.profile.gamut.uppercase() },
+                pick(
+                    "MONITOR RENDERING", "Como o monitor mostra o log: emulação ARRI, Rec.709 simples ou o sinal log cru.",
+                    { listOf("ARRI EMULATION", "REC.709 SIMPLE", "OFF · LOG") },
+                    { if (!settings.lut) 2 else settings.look.coerceIn(0, 1) }
+                ) { i ->
+                    settings.lut = i != 2
+                    if (i != 2) settings.look = i
+                },
+                MChoice(
+                    "DISPLAY LUT", "LUT log → Rec.709 que substitui a renderização interna. Ex.: ARRI_LogC4-to-Gamma24_Rec709.",
+                    { listOf("INTERNAL") + names }, { (names.indexOf(settings.lutName) + 1).coerceAtLeast(0) }
+                ) { i -> selectLut(if (i == 0) null else names[i - 1], look = false) },
+                MChoice(
+                    "CREATIVE LOOK", "Look log → log aplicado antes da transformação de exibição (ARRI Look Library).",
+                    { listOf("NONE") + names }, { (names.indexOf(settings.lookName) + 1).coerceAtLeast(0) }
+                ) { i -> selectLut(if (i == 0) null else names[i - 1], look = true) },
+                pick(
+                    "APPLY LUT TO", "Só no monitor, ou também gravado no arquivo (aí o clipe sai em Rec.709).",
+                    { listOf("MONITOR ONLY", "MONITOR + FILE") }, { if (settings.lutBurn) 1 else 0 },
+                    standby = true
+                ) { i -> settings.lutBurn = i == 1 },
+                MAction("IMPORT LUT (.CUBE)", "Escolhe um .cube 3D no celular ou no Drive. O app pergunta se é exibição ou look.") { importLut() },
+                MPage(
+                    "MANAGE LUTS", "LUTs importadas. Toque numa para remover.",
+                    { if (names.isEmpty()) "NONE" else "${names.size}" }
+                ) {
+                    val list = lutStore.list()
+                    if (list.isEmpty()) listOf(MInfo("NO LUTS", "Importe uma LUT em IMPORT LUT.") { "" })
+                    else list.map { n -> MAction(n, "Remove a LUT \"$n\" do app.", { lutRole(n) }, danger = true) { confirmDeleteLut(n) } }
+                }
+            )
+        },
+        MCategory("IMAGE") {
+            val inf = info
+            listOf(
+                pick(
+                    "EXPOSURE", "Automática, ou manual com EI e obturador fixos (ajuste pelos chips da tela).",
+                    { listOf("AUTO", "MANUAL") }, { if (controls.aeAuto) 0 else 1 },
+                    enabled = { inf?.manualSensor != false }
+                ) { i -> if (i == 0) setAutoExposure() else setManualExposure() },
+                pick(
+                    "SHUTTER UNIT", "Obturador em ângulo (180° = 1/48 a 24 fps) ou em fração de segundo.",
+                    { listOf("ANGLE", "SPEED") }, { if (settings.shutterAngle) 0 else 1 }
+                ) { i -> settings.shutterAngle = i == 0 },
+                pick(
+                    "WHITE BALANCE", "Temperatura de cor. AUTO acompanha a cena; os presets travam o valor.",
+                    { inf?.let { c -> wbOptions(c).map { it.label } } ?: listOf("AUTO") },
+                    { inf?.let { c -> wbOptions(c).indexOfFirst { it.mode == controls.awbMode }.coerceAtLeast(0) } ?: 0 }
+                ) { i ->
+                    val opts = inf?.let { wbOptions(it) } ?: return@pick
+                    controls = controls.copy(awbMode = opts[i].mode)
+                    pushControls()
+                },
+                onOff("WB LOCK", "Trava o balanço de branco atual.", { controls.awbLock }) {
+                    controls = controls.copy(awbLock = it)
+                    pushControls()
+                },
+                onOff("STABILIZATION", "Estabilização eletrônica e óptica da lente.", { settings.stabilization }) {
+                    settings.stabilization = it
+                    controls = controls.copy(stabilization = it)
+                    pushControls()
+                },
+                onOff("SHARPNESS", "Nitidez do processamento. Desligada fica com cara mais de cinema.", { settings.sharpening }) {
+                    settings.sharpening = it
+                    controls = controls.copy(sharpening = it)
+                    pushControls()
+                },
+                pick(
+                    "NOISE REDUCTION", "Redução de ruído do processamento do Pixel.",
+                    { listOf("OFF", "LOW", "HIGH") }, { settings.noiseReduction }
+                ) { i ->
+                    settings.noiseReduction = i
+                    controls = controls.copy(noiseReduction = i)
+                    pushControls()
+                },
+                pick(
+                    "ANTI-FLICKER", "Evita listras de lâmpadas. No Brasil a rede é de 60 Hz.",
+                    { listOf("OFF", "50 HZ", "60 HZ", "AUTO") }, { settings.antibanding }
+                ) { i ->
+                    settings.antibanding = i
+                    controls = controls.copy(antibanding = i)
+                    pushControls()
+                }
+            )
+        },
+        MCategory("MONITORING") {
+            listOf(
+                pick(
+                    "ZEBRA", "Listras onde a imagem passa do nível escolhido (na renderização Rec.709).",
+                    { listOf("OFF") + ZEBRA_LEVELS.map { "$it%" } },
+                    { if (!settings.zebra) 0 else ZEBRA_LEVELS.indexOf(settings.zebraLevel).coerceAtLeast(0) + 1 }
+                ) { i ->
+                    settings.zebra = i > 0
+                    if (i > 0) settings.zebraLevel = ZEBRA_LEVELS[i - 1]
+                },
+                onOff("FOCUS PEAKING", "Contorno vermelho nas bordas em foco.", { settings.peaking }) { settings.peaking = it },
+                onOff("FALSE COLOR", "Cores por stop: verde no cinza 18%, rosa na pele, amarelo perto do branco, vermelho no clip.", { settings.falseColor }) { settings.falseColor = it },
+                pick("GRID", "Linhas dos terços.", { listOf("OFF", "THIRDS") }, { if (settings.grid) 1 else 0 }) { i -> settings.grid = i == 1 },
+                pick(
+                    "FRAME LINES", "Máscara de corte para enquadrar em outra proporção.",
+                    { FRAME_LINES.map { it.second } }, { settings.frameLine }
+                ) { i -> settings.frameLine = i }
+            )
+        },
+        MCategory("LENS") {
+            val inf = info
+            listOf(
+                pick(
+                    "CAMERA", "Traseira (todas as lentes pelo zoom) ou frontal.",
+                    { listOf("BACK", "FRONT") }, { if (settings.front) 1 else 0 },
+                    standby = true,
+                    enabled = { cameras.any { it.front } && cameras.any { !it.front } }
+                ) { i -> if ((i == 1) != settings.front) flipCamera() },
+                MInfo("LENS STOPS", "Paradas do seletor de lentes, calculadas pela focal de cada lente física.") {
+                    inf?.lensStops?.joinToString("  ") { fmtStop(it) + "×" } ?: "—"
+                },
+                MInfo("ZOOM RANGE", "Zoom mínimo e máximo da câmera lógica.") {
+                    inf?.let { String.format(Locale.US, "%.2f× – %.0f×", it.zoomRange.lower, it.zoomRange.upper) } ?: "—"
+                },
+                MInfo("FOCUS", "Toque no quadro foca; toque longo trava AE/AF; toque duplo volta ao AF-C.") {
+                    when (controls.focusMode) {
+                        CamControls.FOCUS_MANUAL -> "MF " + focusLabel(controls.focusDiopters)
+                        CamControls.FOCUS_POINT -> "AF-S"
+                        else -> "AF-C"
+                    }
+                },
+                pick(
+                    "TORCH", "Lanterna do flash, para iluminar de perto.",
+                    { listOf("OFF", "ON") }, { if (controls.torch) 1 else 0 },
+                    enabled = { inf?.hasFlash == true }
+                ) { i ->
+                    controls = controls.copy(torch = i == 1)
+                    pushControls()
+                }
+            )
+        },
+        MCategory("AUDIO") {
+            listOf(
+                pick(
+                    "AUDIO", "Grava o som do microfone junto do vídeo.",
+                    { listOf("ON", "OFF") }, { if (settings.audio) 0 else 1 },
+                    standby = true
+                ) { i -> settings.audio = i == 0 },
+                MInfo("INPUT", "Microfone do celular no modo de filmagem.") { "MIC · CAMCORDER" },
+                MInfo("FORMAT", "Codificação do áudio.") { "AAC 48 kHz STEREO 192 kb/s" }
+            )
+        },
+        MCategory("MEDIA") {
+            listOf(
+                MAction("GALLERY", "Clipes gravados, pastas, mover, compartilhar e apagar.") {
+                    menu.close()
+                    openGallery()
+                },
+                MInfo("RECORD FOLDER", "Muda na galeria: toque longo numa pasta > Gravar novos clipes aqui.") {
+                    if (settings.recordFolder.isEmpty()) "SEM PASTA" else settings.recordFolder.uppercase()
+                },
+                MInfo("FREE SPACE", "Tempo de gravação que cabe no armazenamento com o bitrate atual.") {
+                    val m = freeMinutes()
+                    if (m >= 60) "${m / 60} H ${String.format(Locale.US, "%02d", m % 60)} MIN" else "$m MIN"
+                },
+                MInfo("PATH", "Pasta dos clipes no celular.") { GalleryPanel.BASE.trimEnd('/') }
+            )
+        },
+        MCategory("SYSTEM") {
+            val inf = info
+            listOf(
+                MAction("DYNAMIC RANGE TEST", "Mede os stops do sensor com uma folha branca. Leva uns 20 s.") {
+                    menu.close()
+                    openDrIntro()
+                },
+                MInfo("SENSOR SIGNAL", "O que a câmera entrega ao app antes da curva log.") {
+                    if (inf == null) "—" else (if (inf.hlg10) "HLG10 · BT.2020" else "SDR · 8 BIT") + " · ${size.width}×${size.height}"
+                },
+                MInfo("CAMERA ID", "Identificador da câmera no Camera2.") { inf?.id ?: "—" },
+                MInfo("APP VERSION", "Arri Cam é um app pessoal, sem ligação com a ARRI.") {
+                    try { packageManager.getPackageInfo(packageName, 0).versionName ?: "—" } catch (_: Throwable) { "—" }
+                }
+            )
+        }
+    )
 
     // ================================================================ atualização da tela
 
