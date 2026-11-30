@@ -381,13 +381,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             setPadding(0, dpi(14), 0, dpi(12))
             setBackgroundColor(Ui.BG)
         }
-        val menu = text("MENU", 12f, Ui.CREAM, Ui.COND, 0.22f).apply {
+        val menuBtn = text("MENU", 12f, Ui.CREAM, Ui.COND, 0.22f).apply {
             gravity = Gravity.CENTER
             background = outline(6f)
             setPadding(dpi(11), dpi(7), dpi(11), dpi(7))
             setOnClickListener { openSettings() }
         }
-        leftBar.addView(menu)
+        leftBar.addView(menuBtn)
         leftGap = View(this)
         leftBar.addView(leftGap, LinearLayout.LayoutParams(1, dpi(10)))
         for ((key, label) in listOf(
