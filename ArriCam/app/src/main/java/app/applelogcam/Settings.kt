@@ -56,6 +56,8 @@ class CamSettings(private val prefs: SharedPreferences) {
     /** Look criativo log->log importado (opcional). */
     var lookName: String? = prefs.getString("lookName", null)
     var migratedArri = prefs.getBoolean("migratedArri", false)
+    /** Open gate: grava o sensor inteiro (4:3) em vez do recorte 16:9. */
+    var openGate = prefs.getBoolean("openGate", false)
 
     fun save() {
         prefs.edit()
@@ -87,6 +89,7 @@ class CamSettings(private val prefs: SharedPreferences) {
             .putInt("look", look)
             .putString("lookName", lookName)
             .putBoolean("migratedArri", migratedArri)
+            .putBoolean("openGate", openGate)
             .apply()
     }
 }

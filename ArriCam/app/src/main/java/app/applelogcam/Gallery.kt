@@ -682,11 +682,21 @@ class GalleryPanel(
         val long = maxOf(c.width, c.height)
         val res = when {
             long >= 3800 -> "4K"
+            long >= 2500 -> String.format(Locale.US, "%.1fK", long / 1000.0)
             long >= 1900 -> "HD"
             long > 0 -> "${minOf(c.width, c.height)}p"
             else -> "—"
         }
-        return if (c.height > c.width) "$res 9:16" else res
+        if (c.width <= 0 || c.height <= 0) return res
+        val r = maxOf(c.width, c.height).toFloat() / minOf(c.width, c.height)
+        val shape = if (kotlin.math.abs(r - 4f / 3f) < 0.03f) "4:3" else "16:9"
+        val portrait = c.height > c.width
+        return when {
+            shape == "4:3" && portrait -> "$res 3:4"
+            shape == "4:3" -> "$res 4:3"
+            portrait -> "$res 9:16"
+            else -> res
+        }
     }
 
     // ================================================================ grade

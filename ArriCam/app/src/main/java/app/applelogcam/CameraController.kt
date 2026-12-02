@@ -68,6 +68,11 @@ class CamInfo(
             ?: sizes.maxBy { it.width * it.height }
     }
 
+    /** Open gate: a maior saída ~4:3 (o sensor inteiro, sem recorte 16:9), até 4096 de largura. */
+    fun openGateSize(): Size? =
+        sizes.filter { it.width <= 4096 && kotlin.math.abs(it.width.toFloat() / it.height - 4f / 3f) < 0.012f }
+            .maxByOrNull { it.width * it.height }
+
     fun supportedFps(size: Size): List<Int> {
         val minDur = try { map.getOutputMinFrameDuration(SurfaceTexture::class.java, size) } catch (_: Throwable) { 0L }
         return listOf(24, 25, 30, 60).filter { f ->

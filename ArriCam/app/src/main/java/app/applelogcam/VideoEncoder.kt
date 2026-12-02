@@ -2,7 +2,9 @@ package app.applelogcam
 
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.util.Size
 import android.util.Log
 import android.view.Surface
 
@@ -14,7 +16,8 @@ class VideoEncoder(
     bitrate: Int,
     private val colorStandard: Int,
     private val colorTransfer: Int,
-    private val sink: MuxerSink
+    private val sink: MuxerSink,
+    private val codecName: String? = null
 ) {
     private var codec: MediaCodec
     val inputSurface: Surface
@@ -36,7 +39,8 @@ class VideoEncoder(
     }
 
     private fun configure(width: Int, height: Int, fps: Int, bitrate: Int, withLevel: Boolean): MediaCodec {
-        val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+        val c = if (codecName != null) MediaCodec.createByCodecName(codecName)
+        else MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC)
         try {
             val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -98,5 +102,53 @@ class VideoEncoder(
         try { codec.stop() } catch (_: Throwable) {}
         codec.release()
         inputSurface.release()
+    }
+}
+
+/** Pergunta aos encoders HEVC Main10 do aparelho quais tamanhos eles aceitam. */
+object EncoderProbe {
+    class Pick(val size: Size, val codec: String)
+
+    private val WIDTHS = intArrayOf(4096, 4000, 3840, 3648, 3264, 2880, 2560, 2304, 2048, 1920, 1440)
+
+    private fun align(v: Double) = (Math.round(v / 16.0) * 16).toInt()
+
+    private fun main10Encoders(): List<Pair<String, MediaCodecInfo.VideoCapabilities>> =
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) } }
+            .sortedByDescending { it.isHardwareAccelerated }
+            .mapNotNull { info ->
+                try {
+                    val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+                    val main10 = caps.profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 }
+                    val v = caps.videoCapabilities
+                    if (main10 && v != null) info.name to v else null
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+
+    /**
+     * Maior tamanho de gravação com a mesma proporção de [source] (até o tamanho dele) que algum encoder
+     * HEVC Main10 aceita em [fps]. A GPU reduz o frame da câmera para esse tamanho.
+     */
+    fun bestFor(source: Size, fps: Int): Pick? {
+        val encoders = main10Encoders()
+        val ratio = source.height.toDouble() / source.width
+        val widths = (listOf(source.width) + WIDTHS.toList()).distinct().filter { it <= source.width }
+        for (w0 in widths) {
+            val w = align(w0.toDouble())
+            val h = align(w * ratio)
+            if (w > source.width + 8 || h > source.height + 8) continue
+            for ((name, v) in encoders) {
+                val ok = try {
+                    v.isSizeSupported(w, h) && v.areSizeAndRateSupported(w, h, fps.toDouble())
+                } catch (_: Throwable) {
+                    false
+                }
+                if (ok) return Pick(Size(w, h), name)
+            }
+        }
+        return null
     }
 }

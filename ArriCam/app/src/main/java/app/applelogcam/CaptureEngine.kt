@@ -51,7 +51,8 @@ class RecordConfig(
 class CaptureEngine(private val context: Context, private val listener: Listener) : CameraController.Callback {
 
     interface Listener {
-        fun onCameraReady(info: CamInfo, size: Size, fps: Int, cameras: List<CamInfo>)
+        /** [recordSize] é o tamanho do arquivo; em open gate ele pode ser menor que o stream [size] da câmera. */
+        fun onCameraReady(info: CamInfo, size: Size, recordSize: Size, openGate: Boolean, fps: Int, cameras: List<CamInfo>)
         fun onConfigFailed(message: String)
         fun onStats(iso: Int, exposureNs: Long, focusDiopters: Float, afState: Int)
         fun onError(message: String)
@@ -110,6 +111,8 @@ class CaptureEngine(private val context: Context, private val listener: Listener
         private set
     private var encW = 0
     private var encH = 0
+    @Volatile private var recordSize = Size(3840, 2160)
+    private var recordCodec: String? = null
     private var eglEncoder: EGLSurface? = null
     private var videoEncoder: VideoEncoder? = null
     @Volatile private var audio: AudioEncoder? = null
@@ -132,7 +135,7 @@ class CaptureEngine(private val context: Context, private val listener: Listener
 
     // ---------------------------------------------------------------- ciclo de vida
 
-    fun start(previewSurface: Surface, front: Boolean, height: Int, fps: Int, controls: CamControls) {
+    fun start(previewSurface: Surface, front: Boolean, height: Int, openGate: Boolean, fps: Int, controls: CamControls) {
         gl.post {
             try {
                 displayDeg = currentDisplayDegrees()
@@ -164,7 +167,7 @@ class CaptureEngine(private val context: Context, private val listener: Listener
                 surfaceTexture = st
                 cameraSurface = Surface(st)
 
-                openInternal(front, height, fps, controls)
+                openInternal(front, height, openGate, fps, controls)
             } catch (t: Throwable) {
                 Log.e(TAG, "start falhou", t)
                 postError(t.message ?: t.toString())
@@ -172,32 +175,53 @@ class CaptureEngine(private val context: Context, private val listener: Listener
         }
     }
 
-    fun reconfigure(front: Boolean, height: Int, fps: Int, controls: CamControls) {
+    fun reconfigure(front: Boolean, height: Int, openGate: Boolean, fps: Int, controls: CamControls) {
         gl.post {
             if (recording || released) return@post
             try {
-                openInternal(front, height, fps, controls)
+                openInternal(front, height, openGate, fps, controls)
             } catch (t: Throwable) {
                 postError(t.message ?: t.toString())
             }
         }
     }
 
-    private fun openInternal(front: Boolean, height: Int, fpsWanted: Int, controls: CamControls) {
+    private fun openInternal(front: Boolean, height: Int, openGate: Boolean, fpsWanted: Int, controls: CamControls) {
         val inf = pick(front) ?: pick(!front)
             ?: throw IllegalStateException("Nenhuma câmera disponível")
-        val sz = inf.sizeFor(height)
+        var sz = inf.sizeFor(height)
+        var rec = sz
+        var codec: String? = null
+        var og = false
+        if (openGate) {
+            // Sensor inteiro no stream; o arquivo sai no maior 4:3 que o encoder aceita.
+            val full = inf.openGateSize()
+            if (full != null) {
+                val fl = inf.supportedFps(full)
+                val f0 = if (fpsWanted in fl) fpsWanted else fl.minBy { abs(it - fpsWanted) }
+                val pick = EncoderProbe.bestFor(full, f0)
+                if (pick != null) {
+                    sz = full
+                    rec = pick.size
+                    codec = pick.codec
+                    og = true
+                    Log.i(TAG, "open gate: câmera ${full.width}x${full.height} -> arquivo ${rec.width}x${rec.height} ($codec)")
+                }
+            }
+        }
         val list = inf.supportedFps(sz)
         val f = if (fpsWanted in list) fpsWanted else list.minBy { abs(it - fpsWanted) }
         info = inf
         size = sz
+        recordSize = rec
+        recordCodec = codec
         fps = f
         dataSpaceLogged = false
         surfaceTexture?.setDefaultBufferSize(sz.width, sz.height)
         val cs = cameraSurface ?: return
         camera.open(inf, f, cs, controls, this)
         val all = cameras
-        main.post { listener.onCameraReady(inf, sz, f, all) }
+        main.post { listener.onCameraReady(inf, sz, rec, og, f, all) }
     }
 
     private fun pick(front: Boolean): CamInfo? = cameras.filter { it.front == front }.maxByOrNull { it.score }
@@ -448,8 +472,9 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             val rot = cameraRotation(inf, displayDeg)
             buildTexMatrix(rot, false, recordMatrix)
             val swap = rot % 180 != 0
-            encW = if (swap) sz.height else sz.width
-            encH = if (swap) sz.width else sz.height
+            val rs = recordSize
+            encW = if (swap) rs.height else rs.width
+            encH = if (swap) rs.width else rs.height
 
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, cfg.name + ".mp4")
@@ -481,7 +506,8 @@ class CaptureEngine(private val context: Context, private val listener: Listener
                 encW, encH, fps, cfg.bitrate,
                 if (sdr) MediaFormat.COLOR_STANDARD_BT709 else MediaFormat.COLOR_STANDARD_BT2020,
                 if (sdr) MediaFormat.COLOR_TRANSFER_SDR_VIDEO else MediaFormat.COLOR_TRANSFER_HLG,
-                s
+                s,
+                recordCodec
             )
             videoEncoder = venc
             eglEncoder = e.createWindowSurface(venc.inputSurface, tagHlg = !sdr)

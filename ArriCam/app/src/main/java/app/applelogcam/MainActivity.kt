@@ -68,7 +68,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         private val ANGLES = floatArrayOf(11.25f, 22.5f, 45f, 90f, 120f, 144f, 172.8f, 180f, 216f, 270f, 360f)
         private val SPEEDS = intArrayOf(24, 25, 30, 48, 50, 60, 100, 120, 125, 160, 250, 500, 1000, 2000, 4000, 8000)
         private val FRAME_LINES = listOf(
-            0f to "OFF", 2.39f to "2.39:1", 1.85f to "1.85:1", 4f / 3f to "4:3", 1f to "1:1", 9f / 16f to "9:16"
+            0f to "OFF", 2.39f to "2.39:1", 1.85f to "1.85:1", 4f / 3f to "4:3", 1f to "1:1", 9f / 16f to "9:16",
+            16f / 9f to "16:9"
         )
         private val ZEBRA_LEVELS = listOf(70, 80, 90, 95, 100)
         private val BITRATES = listOf(50, 100, 150, 200)
@@ -93,6 +94,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private var info: CamInfo? = null
     private var cameras: List<CamInfo> = emptyList()
     private var size = Size(3840, 2160)
+    private var recordSize = Size(3840, 2160)
+    private var ogActive = false
     private var fps = 30
     private var recording = false
     private var lastIso = 0
@@ -260,7 +263,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         e.setLut(currentLut)
         e.setLook(currentLook)
         pushMonitor()
-        e.start(s, settings.front, settings.height, settings.fps, controls)
+        e.start(s, settings.front, settings.height, settings.openGate, settings.fps, controls)
     }
 
     // ================================================================ montagem da interface
@@ -948,7 +951,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     )
 
     private fun reconfigure() {
-        engine?.reconfigure(settings.front, settings.height, settings.fps, controls)
+        engine?.reconfigure(settings.front, settings.height, settings.openGate, settings.fps, controls)
     }
 
     private fun pushControls() {
@@ -1223,7 +1226,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         val bat = try {
             getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         } catch (_: Throwable) { -1 }
-        val res = if (size.height >= 2160) "4K" else "HD"
+        val res = if (ogActive) "OG 4:3" else if (size.height >= 2160) "4K" else "HD"
         return "$res ${fps}P   ${shutterLabel(exp)}   EI ${if (iso > 0) iso else "—"}   $wb   ${settings.profile.label}   BAT $bat%"
     }
 
@@ -1255,12 +1258,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                     standby = true
                 ) { i -> info?.supportedFps(size)?.getOrNull(i)?.let { if (it != fps) changeFps(it) } },
                 pick(
-                    "SENSOR MODE", "Resolução gravada. 4K usa o sensor inteiro em 3840×2160.",
-                    { listOf("4K UHD  3840×2160", "HD  1920×1080") }, { if (settings.height >= 2160) 0 else 1 },
+                    "SENSOR MODE",
+                    "4K e HD recortam o sensor em 16:9. Open gate grava o sensor inteiro em 4:3, no maior tamanho que o encoder aceita.",
+                    { listOf("4K UHD  3840×2160", "HD  1920×1080", "OPEN GATE  4:3") },
+                    { if (settings.openGate) 2 else if (settings.height >= 2160) 0 else 1 },
                     standby = true
                 ) { i ->
-                    settings.height = if (i == 0) 2160 else 1080
+                    settings.openGate = i == 2
+                    if (i < 2) settings.height = if (i == 0) 2160 else 1080
                     reconfigure()
+                },
+                MInfo("RECORDED SIZE", "Tamanho do arquivo. Em open gate a câmera entrega o sensor inteiro e a GPU reduz para o tamanho do encoder.") {
+                    val base = "${recordSize.width}×${recordSize.height}"
+                    if (ogActive) "$base · SENSOR ${size.width}×${size.height}" else base
                 },
                 pick(
                     "ASPECT", "Horizontal 16:9 ou vertical 9:16. No vertical a tela fica em pé e o arquivo sai em 2160×3840.",
@@ -1552,7 +1562,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
 
     private fun refreshStatus() {
         val inf = info
-        val res = if (size.height >= 2160) "4K UHD" else "HD ${size.height}"
+        val res = if (ogActive) "OPEN GATE ${recordSize.width}×${recordSize.height}"
+        else if (size.height >= 2160) "4K UHD" else "HD ${size.height}"
         val extras = buildList {
             if (currentLook != null) add("LOOK")
             if (currentLut != null) add("LUT")
@@ -1615,11 +1626,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
 
     // ================================================================ CaptureEngine.Listener
 
-    override fun onCameraReady(info: CamInfo, size: Size, fps: Int, cameras: List<CamInfo>) {
+    override fun onCameraReady(info: CamInfo, size: Size, recordSize: Size, openGate: Boolean, fps: Int, cameras: List<CamInfo>) {
         this.info = info
         this.cameras = cameras
         this.size = size
+        this.recordSize = recordSize
+        this.ogActive = openGate
         this.fps = fps
+        if (settings.openGate && !openGate) {
+            settings.openGate = false
+            settings.save()
+            overlay.flash("OPEN GATE INDISPONÍVEL NESSA CÂMERA · USANDO 16:9")
+        } else if (openGate) {
+            overlay.flash("OPEN GATE 4:3 · ${recordSize.width}×${recordSize.height}")
+        }
         if (settings.fps != fps) {
             settings.fps = fps
             settings.save()
@@ -1640,6 +1660,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
 
     override fun onConfigFailed(message: String) {
         when {
+            settings.openGate -> {
+                settings.openGate = false
+                overlay.flash("OPEN GATE RECUSADO PELA CÂMERA · VOLTANDO PARA 16:9")
+            }
             settings.fps > 30 -> {
                 settings.fps = 30
                 overlay.flash("${fps}P RECUSADO NESSA RESOLUÇÃO · VOLTANDO PARA 30P")

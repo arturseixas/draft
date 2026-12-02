@@ -37,7 +37,7 @@ O folheto da ALEXA 35 descreve a REVEAL como debayer (ADA-7), motor de cor (ACE4
 ## Funções
 
 - Lentes: todas as traseiras pela câmera lógica (.5, 1, 2, 5 e zoom de pinça), mais a frontal.
-- Formato: 4K UHD ou HD 1080; 24, 25, 30 ou 60 fps; 50 a 200 Mb/s; áudio AAC 48 kHz estéreo; vertical 9:16 com o sensor inteiro.
+- Formato: 4K UHD, HD 1080 ou open gate 4:3 (sensor inteiro no stream da câmera, arquivo no maior 4:3 que o encoder HEVC Main10 aceita, reduzido pela GPU); 24, 25, 30 ou 60 fps; 50 a 200 Mb/s; áudio AAC 48 kHz estéreo; vertical 9:16 com o sensor inteiro.
 - Exposição: automática com EV e AE lock, ou manual com EI e obturador em ângulo (180°) ou velocidade.
 - Balanço de branco: auto e presets 3200K a 7500K, com trava.
 - Foco: AF contínuo, toque para focar, toque longo trava AE/AF, foco manual com lupa 3× e peaking.
