@@ -44,6 +44,7 @@ O folheto da ALEXA 35 descreve a REVEAL como debayer (ADA-7), motor de cor (ACE4
 - Monitor: renderização ARRI, Rec.709 simples ou log cru; zebra, focus peaking, false color, grade, linhas de corte.
 - LUTs: .cube 3D, em dois encaixes (look log → log e exibição), aplicadas só no monitor ou também no arquivo.
 - Medição: teste automático de alcance dinâmico (MENU > MEDIÇÃO). Trava o EI no mínimo, varre o obturador de 1/4 s até o menor tempo em meio stop sobre uma folha branca, mede sinal e ruído num recorte de 192×192 do canal verde e calcula os stops entre o clip e SNR 1 / SNR 2. Validado com dados simulados (erro de até 0,3 stop entre 10 e 12 stops).
+- Estilos de diretor (botão STYLE): Wes Anderson, Christopher Nolan, Lance Oppenheim, Denis Villeneuve, David Fincher, Wong Kar-wai, Stanley Kubrick, Sofia Coppola, Barry Jenkins, Terrence Malick, Michael Mann, Ari Aster e Glauber Rocha. Cada um é uma correção em LogC4/AWG4 (temperatura, contraste, CDL, tons em sombras e altas luzes, fade, ombro, saturação), gerada como LUT 33³ para o perfil ativo e aplicada no encaixe de look, mais grão, vinheta, linha de corte, guia e notas de filmagem. Exporta .cube para Download/ArriCam. São inspirações, sem ligação com os diretores.
 - Galeria: pastas em Movies/ArriCam, pasta de gravação, mover, compartilhar, apagar e player. Clipes antigos de Movies/AppleLogCam são movidos para lá na primeira abertura.
 
 ## Arquivos
@@ -51,6 +52,6 @@ O folheto da ALEXA 35 descreve a REVEAL como debayer (ADA-7), motor de cor (ACE4
 - `CameraController.kt`: Camera2, câmeras e lentes, controles.
 - `CaptureEngine.kt`: loop de frames, rotação, gravação.
 - `LogRenderer.kt`: shader com todas as curvas, gamuts, a renderização ARRI, os dois encaixes de LUT e as ferramentas do monitor.
-- `MainActivity.kt`, `Views.kt`: interface. `DrTest.kt`: teste de alcance dinâmico e gráfico. `Gallery.kt`: galeria. `Lut.kt`: leitura de .cube. `Settings.kt`: perfis e preferências.
+- `MainActivity.kt`, `Views.kt`: interface. `DrTest.kt`: teste de alcance dinâmico e gráfico. `Styles.kt`, `StylePanel.kt`: estilos de diretor. `CineMenu.kt`: menu. `Gallery.kt`: galeria. `Lut.kt`: leitura de .cube. `Settings.kt`: perfis e preferências.
 
 Logs no logcat com a tag `ArriCam`.

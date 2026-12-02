@@ -11,8 +11,8 @@ android {
         applicationId = "app.applelogcam"
         minSdk = 34          // Pixel 10 Pro vem com Android 16; 34 dá acesso a tudo que o app usa
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7"
+        versionCode = 8
+        versionName = "0.8"
     }
 
     // Chave de debug fixa no repositório: sem ela cada build do GitHub Actions gera uma chave nova

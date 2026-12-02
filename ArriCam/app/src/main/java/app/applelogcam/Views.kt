@@ -352,6 +352,9 @@ class OverlayView(context: Context) : View(context) {
     val content = RectF()
     var grid = false
         set(v) { field = v; invalidate() }
+    /** Guia de simetria: eixos centrais e diagonais até o ponto de fuga no centro. */
+    var symmetry = false
+        set(v) { field = v; invalidate() }
     var frameAspect = 0f
         set(v) { field = v; invalidate() }
     var frameLabel = ""
@@ -455,6 +458,15 @@ class OverlayView(context: Context) : View(context) {
                 canvas.drawLine(x, content.top, x, content.bottom, line)
                 canvas.drawLine(content.left, y, content.right, y, line)
             }
+        }
+
+        if (symmetry) {
+            canvas.drawLine(content.centerX(), content.top, content.centerX(), content.bottom, line)
+            canvas.drawLine(content.left, content.centerY(), content.right, content.centerY(), line)
+            canvas.drawLine(content.left, content.top, content.right, content.bottom, line)
+            canvas.drawLine(content.right, content.top, content.left, content.bottom, line)
+            val r = minOf(content.width(), content.height()) * 0.18f
+            canvas.drawRect(content.centerX() - r, content.centerY() - r, content.centerX() + r, content.centerY() + r, line)
         }
 
         // cruz central discreta

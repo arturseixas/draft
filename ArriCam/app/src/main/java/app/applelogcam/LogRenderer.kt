@@ -41,6 +41,8 @@ class LogRenderer {
         var useLut = false
         var useLook = false
         var lutIn = OUT_LOGC4
+        var grain = 0f
+        var vignette = 0f
     }
 
     companion object {
@@ -146,6 +148,10 @@ uniform vec2 uLutDomain;
 uniform vec2 uLutScale;
 uniform vec2 uLookDomain;
 uniform vec2 uLookScale;
+uniform float uGrain;
+uniform float uVignette;
+uniform float uSeed;
+uniform float uAspect;
 out vec4 fragColor;
 
 const float HLG_A = 0.17883277;
@@ -345,6 +351,28 @@ vec3 applyLook(vec3 c) {
     return texture(uLook, c * uLookScale.x + uLookScale.y).rgb;
 }
 
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+// Grão (mais forte nos meios-tons) e vinheta, aplicados na imagem já renderizada.
+vec3 filmTexture(vec3 col) {
+    if (uVignette > 0.0) {
+        vec2 q = (vTex - 0.5) * vec2(uAspect, 1.0);
+        float d = length(q) / length(vec2(uAspect, 1.0) * 0.5);
+        col *= 1.0 - uVignette * smoothstep(0.35, 1.05, d);
+    }
+    if (uGrain > 0.0) {
+        float n = hash12(gl_FragCoord.xy + uSeed) + hash12(gl_FragCoord.xy * 1.37 + uSeed * 0.71) - 1.0;
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        float amt = uGrain * 0.07 * max(1.0 - abs(l - 0.45) * 1.4, 0.15);
+        col = clamp(col + n * amt, 0.0, 1.0);
+    }
+    return col;
+}
+
 vec3 falseColor(vec3 refl, vec3 disp) {
     float y = dot(refl, vec3(0.2627, 0.6780, 0.0593));
     float s = log2(max(y, 0.00001) / 0.18);
@@ -374,6 +402,7 @@ void main() {
     } else {
         col = encode(refl, uOut);
     }
+    col = filmTexture(col);
     if (uTools == 1) {
         vec3 v = view709(refl);
         if (uFalseColor == 1) col = falseColor(refl, v);
@@ -396,7 +425,8 @@ void main() {
         private val UNIFORMS = listOf(
             "uTexMatrix", "uTex", "uMag", "uMagCenter", "uFullRange", "uCodeMax", "uKr", "uKb",
             "uOut", "uInputHlg", "uTools", "uZebra", "uPeaking", "uFalseColor", "uTexel", "uClipStop", "uTone",
-            "uLut", "uLook", "uUseLut", "uUseLook", "uLutIn", "uLutDomain", "uLutScale", "uLookDomain", "uLookScale"
+            "uLut", "uLook", "uUseLut", "uUseLook", "uLutIn", "uLutDomain", "uLutScale", "uLookDomain", "uLookScale",
+            "uGrain", "uVignette", "uSeed", "uAspect"
         )
 
         /** Parâmetros b e c da curva de Lottes para um ponto de clip [hdrMax] (em reflectância). */
@@ -421,6 +451,7 @@ void main() {
         private set
 
     private var program = 0
+    private var frameNo = 0
     private var locPos = 0
     private var locTex = 0
     private val loc = HashMap<String, Int>()
@@ -622,6 +653,11 @@ void main() {
         GLES20.glUniform2f(u("uTexel"), input.texelX, input.texelY)
         // Stops acima do cinza 18% onde o sinal clipa: HLG10 chega a R ≈ 3.77, SDR a 1.0
         GLES20.glUniform1f(u("uClipStop"), if (input.hlg) 4.39f else 2.47f)
+        GLES20.glUniform1f(u("uGrain"), p.grain)
+        GLES20.glUniform1f(u("uVignette"), p.vignette)
+        frameNo = (frameNo + 1) % 997
+        GLES20.glUniform1f(u("uSeed"), frameNo * 1.618f)
+        GLES20.glUniform1f(u("uAspect"), if (input.texelX > 0f) input.texelY / input.texelX else 1.7778f)
         val tone = if (input.hlg) TONE_HLG else TONE_SDR
         GLES20.glUniform4f(u("uTone"), tone[0], tone[1], tone[2], tone[3])
 

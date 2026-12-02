@@ -58,6 +58,10 @@ class CamSettings(private val prefs: SharedPreferences) {
     var migratedArri = prefs.getBoolean("migratedArri", false)
     /** Open gate: grava o sensor inteiro (4:3) em vez do recorte 16:9. */
     var openGate = prefs.getBoolean("openGate", false)
+    /** Estilo de diretor ativo ("" = nenhum) e se ele também muda o enquadramento. */
+    var style: String = prefs.getString("style", "") ?: ""
+    var styleFraming = prefs.getBoolean("styleFraming", true)
+    var symmetry = prefs.getBoolean("symmetry", false)
 
     fun save() {
         prefs.edit()
@@ -90,6 +94,9 @@ class CamSettings(private val prefs: SharedPreferences) {
             .putString("lookName", lookName)
             .putBoolean("migratedArri", migratedArri)
             .putBoolean("openGate", openGate)
+            .putString("style", style)
+            .putBoolean("styleFraming", styleFraming)
+            .putBoolean("symmetry", symmetry)
             .apply()
     }
 }

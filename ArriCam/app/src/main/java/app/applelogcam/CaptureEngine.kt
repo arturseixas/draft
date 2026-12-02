@@ -32,7 +32,9 @@ data class MonitorOpts(
     val peaking: Boolean = false,
     val falseColor: Boolean = false,
     val magnify: Float = 1f,
-    val arriLook: Boolean = true
+    val arriLook: Boolean = true,
+    val grain: Float = 0f,
+    val vignette: Float = 0f
 )
 
 class RecordConfig(
@@ -41,7 +43,9 @@ class RecordConfig(
     val bitrate: Int,
     val audio: Boolean,
     val folder: String,
-    val burnLut: Boolean
+    val burnLut: Boolean,
+    val grain: Float = 0f,
+    val vignette: Float = 0f
 )
 
 /**
@@ -395,6 +399,8 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             previewParams.peaking = m.peaking
             previewParams.falseColor = m.falseColor
             previewParams.mag = m.magnify
+            previewParams.grain = if (m.lut) m.grain else 0f
+            previewParams.vignette = if (m.lut) m.vignette else 0f
 
             val pw = e.width(pv)
             val ph = e.height(pv)
@@ -518,6 +524,8 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             recordParams.useLut = burn && rr?.hasLut == true
             recordParams.useLook = burn && rr?.hasLook == true && !cfg.profile.sdr
             recordParams.lutIn = cfg.profile.out
+            recordParams.grain = if (burn) cfg.grain else 0f
+            recordParams.vignette = if (burn) cfg.vignette else 0f
             recordParams.tools = false
             recordParams.mag = 1f
 

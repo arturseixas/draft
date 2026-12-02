@@ -69,7 +69,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         private val SPEEDS = intArrayOf(24, 25, 30, 48, 50, 60, 100, 120, 125, 160, 250, 500, 1000, 2000, 4000, 8000)
         private val FRAME_LINES = listOf(
             0f to "OFF", 2.39f to "2.39:1", 1.85f to "1.85:1", 4f / 3f to "4:3", 1f to "1:1", 9f / 16f to "9:16",
-            16f / 9f to "16:9"
+            16f / 9f to "16:9", 1.37f to "1.37:1", 1.43f to "1.43:1", 1.66f to "1.66:1", 2.0f to "2.00:1"
         )
         private val ZEBRA_LEVELS = listOf(70, 80, 90, 95, 100)
         private val BITRATES = listOf(50, 100, 150, 200)
@@ -134,6 +134,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private val toggles = LinkedHashMap<String, TextView>()
     private lateinit var meter: AudioMeter
     private lateinit var menu: CineMenu
+    private lateinit var stylePanel: StylePanel
     private lateinit var vertBtn: TextView
     private lateinit var leftGap: View
     private lateinit var leftSpacer: View
@@ -176,6 +177,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 drPanel.visibility == View.VISIBLE -> drPanel.visibility = View.GONE
                 drBanner.visibility == View.VISIBLE -> cancelDr()
                 gallery.isOpen -> gallery.back()
+                stylePanel.isOpen -> stylePanel.close()
                 menu.isOpen -> menu.back()
                 openParam != null -> closeDial()
                 else -> finish()
@@ -391,6 +393,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             setOnClickListener { openSettings() }
         }
         leftBar.addView(menuBtn)
+        leftBar.addView(text("STYLE", 12f, Ui.AMBER, Ui.COND, 0.22f).apply {
+            gravity = Gravity.CENTER
+            background = outline(6f, Ui.AMBER)
+            setPadding(dpi(9), dpi(7), dpi(9), dpi(7))
+            setOnClickListener { openStyles() }
+        }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dpi(8) })
         leftGap = View(this)
         leftBar.addView(leftGap, LinearLayout.LayoutParams(1, dpi(10)))
         for ((key, label) in listOf(
@@ -504,6 +512,16 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             refreshClipLabel()
             refreshStatus()
         }
+        // ---- estilos de diretor (gaveta lateral; a imagem continua visível)
+        stylePanel = StylePanel(
+            this,
+            current = { settings.style },
+            profileOk = { !settings.profile.sdr },
+            onPick = { applyStyle(it) },
+            onExport = { exportStyle(it) }
+        )
+        root.addView(stylePanel, FrameLayout.LayoutParams(MATCH, MATCH))
+
         root.addView(gallery, FrameLayout.LayoutParams(MATCH, MATCH))
         gallery.migrateLegacy()
 
@@ -600,7 +618,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 layoutChrome()
             }, delay)
         }
-        ui.postDelayed({ menu.rebuild() }, 300L)
+        ui.postDelayed({
+            menu.rebuild()
+            if (stylePanel.isOpen) stylePanel.open()
+        }, 300L)
     }
 
     private fun toggleVertical() {
@@ -967,10 +988,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             peaking = settings.peaking || focusAssist,
             falseColor = settings.falseColor,
             magnify = if (focusAssist) 3f else 1f,
-            arriLook = settings.look == 0
+            arriLook = settings.look == 0,
+            grain = activeStyle()?.grain ?: 0f,
+            vignette = activeStyle()?.vignette ?: 0f
         )
         engine?.profile = settings.profile
         overlay.grid = settings.grid
+        overlay.symmetry = settings.symmetry
         val fl = FRAME_LINES.getOrElse(settings.frameLine) { FRAME_LINES[0] }
         overlay.frameLabel = fl.second
         overlay.frameAspect = fl.first
@@ -1030,7 +1054,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 name, settings.profile, settings.bitrateMbps * 1_000_000,
                 settings.audio && granted(Manifest.permission.RECORD_AUDIO),
                 settings.recordFolder,
-                settings.lutBurn
+                settings.lutBurn,
+                grain = activeStyle()?.grain ?: 0f,
+                vignette = activeStyle()?.vignette ?: 0f
             )
         )
     }
@@ -1095,7 +1121,69 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
 
     private fun loadSelectedLut() = loadSlot(settings.lutName, look = false)
 
-    private fun loadSelectedLook() = loadSlot(settings.lookName, look = true)
+    /** O encaixe de look recebe o estilo de diretor (gerado para o perfil atual) ou a LUT criativa importada. */
+    private fun loadSelectedLook() {
+        val st = activeStyle()
+        if (st == null) {
+            loadSlot(settings.lookName, look = true)
+            return
+        }
+        val prof = settings.profile
+        Thread {
+            val lut = try { if (prof.sdr) null else Styles.lutFor(st, prof) } catch (_: Throwable) { null }
+            runOnUiThread { if (settings.style == st.id) applySlot(true, lut) }
+        }.start()
+    }
+
+    private fun activeStyle(): Style? = Styles.byId(settings.style)
+
+    private fun openStyles() {
+        closeDial()
+        closeSettings()
+        stylePanel.open()
+    }
+
+    private fun applyStyle(style: Style?) {
+        if (recording && settings.lutBurn) {
+            overlay.flash("PARE A GRAVAÇÃO PARA TROCAR O ESTILO")
+            return
+        }
+        settings.style = style?.id ?: ""
+        if (style != null) {
+            settings.lookName = null   // o estilo ocupa o encaixe do look
+            settings.lut = true
+            if (settings.styleFraming) {
+                val idx = FRAME_LINES.indexOfFirst { abs(it.first - style.frameLine) < 0.01f }
+                if (idx >= 0) settings.frameLine = idx
+                when (style.guide) {
+                    Guide.THIRDS -> { settings.grid = true; settings.symmetry = false }
+                    Guide.SYMMETRY -> { settings.grid = false; settings.symmetry = true }
+                }
+            }
+            overlay.flash(if (settings.profile.sdr) "ESTILOS PRECISAM DE PERFIL LOG OU HLG" else style.name)
+        } else {
+            overlay.flash("SEM ESTILO")
+        }
+        settings.save()
+        pushMonitor()
+        loadSelectedLook()
+        refreshAll()
+        if (menu.isOpen) menu.refresh()
+    }
+
+    private fun exportStyle(style: Style) {
+        // Perfis Rec.709 não são log: exporta em LogC4, o espaço de grading dos estilos.
+        val prof = if (settings.profile.sdr) Profile.LOGC4 else settings.profile
+        overlay.flash("GERANDO LUT…")
+        Thread {
+            val msg = try {
+                "LUT SALVA EM DOWNLOAD/ARRICAM · " + Styles.exportCube(this, style, prof)
+            } catch (t: Throwable) {
+                "NÃO CONSEGUI EXPORTAR: ${t.message}"
+            }
+            runOnUiThread { overlay.flash(msg) }
+        }.start()
+    }
 
     private fun applySlot(look: Boolean, lut: CubeLut?) {
         if (look) {
@@ -1132,6 +1220,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             return
         }
         if (look) settings.lookName = name else settings.lutName = name
+        if (look && name != null) settings.style = ""   // look importado substitui o estilo
         settings.save()
         if (!look && name != null && settings.profile.sdr) {
             overlay.flash("ATENÇÃO: PERFIL ${settings.profile.label} JÁ SAI PRONTO; A LUT VAI RENDERIZAR DE NOVO")
@@ -1301,6 +1390,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                     standby = true
                 ) { i ->
                     settings.profile = Profile.entries[i]
+                    if (settings.style.isNotEmpty()) loadSelectedLook()   // a LUT do estilo depende da curva
                     if (settings.profile.sdr && currentLut != null) {
                         overlay.flash("ATENÇÃO: A LUT DE EXIBIÇÃO VAI RECEBER REC.709, NÃO LOG")
                     }
@@ -1335,6 +1425,25 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                     val list = lutStore.list()
                     if (list.isEmpty()) listOf(MInfo("NO LUTS", "Importe uma LUT em IMPORT LUT.") { "" })
                     else list.map { n -> MAction(n, "Remove a LUT \"$n\" do app.", { lutRole(n) }, danger = true) { confirmDeleteLut(n) } }
+                }
+            )
+        },
+        MCategory("STYLE") {
+            val st = activeStyle()
+            listOf(
+                MAction("DIRECTOR STYLE", "Looks inspirados em diretores: cor, grão, vinheta, linha de corte e guia. Abre ao lado da imagem.", { st?.name ?: "NONE" }) {
+                    menu.close()
+                    openStyles()
+                },
+                onOff("STYLE FRAMING", "Quando ligado, o estilo também troca a linha de corte e o guia de composição.", { settings.styleFraming }) {
+                    settings.styleFraming = it
+                },
+                onOff("SYMMETRY GUIDE", "Eixos centrais e diagonais até o ponto de fuga, para quadros simétricos.", { settings.symmetry }) {
+                    settings.symmetry = it
+                },
+                MInfo("SHOOTING NOTES", st?.about ?: "Escolha um estilo para ver como filmar nele.") { st?.shutter?.let { "OBTURADOR $it" } ?: "" },
+                MAction("EXPORT STYLE LUT", "Salva a cor do estilo como .cube (log → log) em Download/ArriCam, para usar no Resolve antes da LUT de exibição.", { if (st == null) "—" else "" }) {
+                    if (st == null) overlay.flash("ESCOLHA UM ESTILO PRIMEIRO") else exportStyle(st)
                 }
             )
         },
@@ -1565,7 +1674,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         val res = if (ogActive) "OPEN GATE ${recordSize.width}×${recordSize.height}"
         else if (size.height >= 2160) "4K UHD" else "HD ${size.height}"
         val extras = buildList {
-            if (currentLook != null) add("LOOK")
+            val st = activeStyle()
+            if (st != null) add(st.name) else if (currentLook != null) add("LOOK")
             if (currentLut != null) add("LUT")
         }
         val baked = if (settings.lutBurn && !settings.profile.sdr) " → 709" else ""
