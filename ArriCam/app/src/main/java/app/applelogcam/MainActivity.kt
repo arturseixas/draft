@@ -1528,10 +1528,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                     standby = true,
                     enabled = { cameras.any { it.front } && cameras.any { !it.front } }
                 ) { i -> if ((i == 1) != settings.front) flipCamera() },
-                MInfo("LENS STOPS", "Paradas do seletor de lentes, calculadas pela focal de cada lente física.") {
+                MInfo("LENS STOPS", "Só as lentes físicas, pela focal de cada uma. Zoom digital entre elas: pinça no quadro.") {
                     inf?.lensStops?.joinToString("  ") { fmtStop(it) + "×" } ?: "—"
                 },
-                MInfo("ZOOM RANGE", "Zoom mínimo e máximo da câmera lógica.") {
+                MInfo("ZOOM RANGE", "Zoom mínimo e máximo da câmera lógica. Acima da lente mais longa é zoom digital.") {
                     inf?.let { String.format(Locale.US, "%.2f× – %.0f×", it.zoomRange.lower, it.zoomRange.upper) } ?: "—"
                 },
                 MInfo("FOCUS", "Toque no quadro foca; toque longo trava AE/AF; toque duplo volta ao AF-C.") {

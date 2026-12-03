@@ -174,7 +174,7 @@ class CameraController(context: Context) {
                     map = map,
                     fpsRanges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty(),
                     zoomRange = zoom,
-                    lensStops = lensStops(ch, zoom, front),
+                    lensStops = lensStops(id, ch, zoom, front),
                     isoRange = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: Range(50, 3200),
                     exposureRange = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: Range(100_000L, 100_000_000L),
                     evRange = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: Range(0, 0),
@@ -201,10 +201,12 @@ class CameraController(context: Context) {
     }
 
     /**
-     * Paradas de lente (0.5x, 1x, 2x, 5x...). Calculadas a partir da distância focal equivalente de cada
-     * câmera física dentro da câmera lógica; o zoom da câmera lógica troca de lente sozinho nesses pontos.
+     * Paradas de lente: só as lentes físicas (no Pixel 10 Pro traseira: .5, 1 e 5). Nada de 2x ou outros
+     * recortes do sensor principal; zoom digital fica na pinça. A posição de cada lente sai da distância
+     * focal equivalente das câmeras físicas (dentro da câmera lógica ou listadas à parte); a câmera lógica
+     * troca de lente sozinha nesses pontos de zoom.
      */
-    private fun lensStops(ch: CameraCharacteristics, zoom: Range<Float>, front: Boolean): List<Float> {
+    private fun lensStops(id: String, ch: CameraCharacteristics, zoom: Range<Float>, front: Boolean): List<Float> {
         fun equivalent(c: CameraCharacteristics): Float? {
             val f = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: return null
             val s = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return null
@@ -212,25 +214,42 @@ class CameraController(context: Context) {
             return if (diag > 0f) f / diag else null
         }
 
-        val stops = sortedSetOf<Float>()
+        val caps = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
+        val logical = caps.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA)
+        val facing = ch.get(CameraCharacteristics.LENS_FACING)
+
+        // Câmeras físicas da lógica + outras câmeras do mesmo lado que o sistema lista separadas.
+        val others = LinkedHashSet<String>()
+        if (logical) others += ch.physicalCameraIds
+        for (oid in manager.cameraIdList) {
+            if (oid == id) continue
+            val oc = try { manager.getCameraCharacteristics(oid) } catch (_: Throwable) { null } ?: continue
+            if (oc.get(CameraCharacteristics.LENS_FACING) == facing) others += oid
+        }
+
+        val stops = sortedSetOf(1f)
+        var wider = false
+        var tele = false
         val ref = equivalent(ch)
         if (ref != null) {
-            for (pid in ch.physicalCameraIds) {
+            for (pid in others) {
                 val pc = try { manager.getCameraCharacteristics(pid) } catch (_: Throwable) { null } ?: continue
                 val e = equivalent(pc) ?: continue
                 val ratio = e / ref
+                if (ratio < 0.8f) wider = true
                 if (ratio < 1.3f) continue
                 val r = (ratio * 2f).roundToInt() / 2f
-                if (r <= zoom.upper + 0.01f) stops += r
+                if (r <= zoom.upper + 0.01f) { stops += r; tele = true }
             }
         }
-        if (zoom.lower < 0.95f) stops += zoom.lower
-        stops += 1f
-        if (stops.none { it in 1.5f..2.6f } && zoom.upper >= 2f) stops += 2f
-        if (!front && stops.none { it > 2.6f } && zoom.upper >= 5f) stops += 5f
+        // Grande-angular: o menor zoom da câmera lógica é a lente mais aberta.
+        if (zoom.lower < 0.95f && (wider || (logical && !front))) stops += zoom.lower
+        // Se o sistema não expõe as câmeras físicas, a única tele que esse aparelho tem é a de 5x.
+        if (!tele && logical && !front && zoom.upper >= 15f) stops += 5f
 
         val list = ArrayList<Float>()
         for (s in stops) if (list.isEmpty() || s - list.last() > 0.15f) list += s
+        Log.i(LogRenderer.TAG, "lentes da câmera $id: $list (físicas: $others)")
         return list
     }
 
