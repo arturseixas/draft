@@ -1,13 +1,38 @@
 # Arri Cam
 
-Câmera de cinema para o Pixel 10 Pro (Kotlin, Camera2, sem dependências externas). Grava HEVC Main10 em ARRI LogC4/AWG4 e em outras curvas log, com uma renderização de monitor que imita a da ARRI.
+Câmera de cinema para o Pixel 10 Pro (Kotlin, Camera2, sem dependências externas). Tem dois modos: película (emulação de negativo Kodak copiado em Vision 2383, gravada no arquivo) e log (ARRI LogC4/AWG4 e outras curvas, com LUT opcional).
 
 APK de debug: https://github.com/arturseixas/draft/releases/download/arri-cam-latest/ArriCam-debug.apk
 (o GitHub Actions refaz o APK a cada push na branch `apple-log-cam`). A chave de debug fica em `keystore/`, então cada APK novo instala por cima do anterior.
 
 App pessoal, sem ligação com a ARRI. "ARRI", "ALEXA" e "LogC" são marcas da ARRI.
 
-## Perfis de gravação
+## Emulação de película
+
+O modo FILME passa cada quadro por um negativo e uma cópia de cinema, calculados a partir das fichas técnicas da Kodak (perfis do spektrafilm, de Andrea Volpato, CC BY-SA 4.0). O cálculo espectral roda no computador e vira duas LUTs 3D por look (`tools/film`); o celular faz o resto na GPU:
+
+1. Luz da cena (BT.2020 linear) vira espectro (base de Mallett 2019) sob o iluminante de referência do negativo (D55 nos daylight, tungstênio nos T), e cada camada do negativo recebe a sua exposição pela sensibilidade espectral publicada.
+2. LUT do negativo: curva característica de cada camada com acopladores DIR (inibição na mesma camada e entre camadas, que dá a saturação do filme). Saída: densidade C, M e Y.
+3. Grão: somado na densidade de cada camada, proporcional à raiz da densidade. A amplitude sai da granularidade RMS da Kodak (abertura de 48 µm) reduzida pela lei de Selwyn para o tamanho de um pixel no negativo, que depende da bitola e da resolução. Por isso 16 mm tem grão grande, 35 mm fino e IMAX quase nenhum, e o monitor mostra o mesmo grão que o arquivo em escala.
+4. LUT da cópia: densidade espectral do negativo (corantes + máscara laranja) na copiadora (halógena 3400 K com filtro KG3), luzes de cópia por canal acertadas para o cinza 18% sair neutro em densidade visual de LAD, curvas da Vision 2383, e projeção com lâmpada de xenônio (Kinoton 75P), adaptada para D65 e Rec.709 gamma 2.4.
+5. Efeitos do quadro: halation (luz que volta da base, 50 µm, mais forte na camada vermelha, com reforço nas altas luzes que o sensor clipou), espalhamento na emulsão (5 µm, a camada vermelha mais macia), vinheta da lente, oscilação de luz de 0,5% por quadro, tremor do projetor e as tarjas da proporção.
+
+| Look | Negativo | Bitola | Proporção | Referência |
+|---|---|---|---|---|
+| 250D | Vision3 250D 5207 | 35 mm | quadro inteiro | |
+| 500T | Vision3 500T 5219 | 35 mm | quadro inteiro | |
+| 16 MM | Vision3 500T 7219 | Super 16 | quadro inteiro | |
+| NOLAN | Vision3 250D 5207 | IMAX 15-perf 65 mm | 1.43:1 | Oppenheimer, Dunkirk (cópias 70 mm em 2383) |
+| NOLAN P&B | Double-X 5222 (curva aproximada) | IMAX 65 mm | 1.43:1 | Oppenheimer, copiado em filme colorido |
+| WES | Vision3 200T 5213 | 35 mm Academy | 1.37:1 | Grand Budapest Hotel, marcação quente |
+| KUBRICK | Eastman 100T 5247 (aproximado a partir do 200T) | 35 mm | 1.85:1 | O Iluminado |
+| TARANTINO | Vision3 250D 5207 | 35 mm anamórfico 2x | 2.39:1 | grão esticado na horizontal |
+
+O 5247 e o 5222 não estão nos dados do spektrafilm: o 5247 usa o 200T com mais contraste, ombro mais cedo e mais acoplamento entre camadas; o 5222 é um negativo pancromático modelado (gama 0,64). Os outros são os estoques medidos.
+
+O arquivo do modo película sai em Rec.709 (é o look final). Para tratar depois, use o modo LOG.
+
+## Perfis de gravação (modo LOG)
 
 | Perfil | Curva | Gamut | Entrada no editor |
 |---|---|---|---|
@@ -36,6 +61,7 @@ O folheto da ALEXA 35 descreve a REVEAL como debayer (ADA-7), motor de cor (ACE4
 
 ## Funções
 
+- Interface: tela limpa com o seletor de looks embaixo (arraste ou toque), lentes, botão de gravar, galeria e troca de câmera. Em cima ficam lanterna, modo (FILME/LOG), resolução e fps (toque para trocar), controles manuais e ajustes. Os controles manuais (exposição, ISO, obturador, branco, foco) ficam escondidos atrás do botão de controles.
 - Lentes: o seletor mostra só as lentes físicas (.5, 1 e 5 na traseira do Pixel 10 Pro), sem paradas de zoom digital como 2x. Zoom digital fica na pinça. Mais a frontal.
 - Formato: 4K UHD, HD 1080 ou open gate 4:3 (sensor inteiro no stream da câmera, arquivo no maior 4:3 que o encoder HEVC Main10 aceita, reduzido pela GPU); 24, 25, 30 ou 60 fps; 50 a 200 Mb/s; áudio AAC 48 kHz estéreo; vertical 9:16 com o sensor inteiro.
 - Exposição: automática com EV e AE lock, ou manual com EI e obturador em ângulo (180°) ou velocidade.
@@ -43,8 +69,7 @@ O folheto da ALEXA 35 descreve a REVEAL como debayer (ADA-7), motor de cor (ACE4
 - Foco: AF contínuo, toque para focar, toque longo trava AE/AF, foco manual com lupa 3× e peaking.
 - Monitor: renderização ARRI, Rec.709 simples ou log cru; zebra, focus peaking, false color, grade, linhas de corte.
 - LUTs: .cube 3D, em dois encaixes (look log → log e exibição), aplicadas só no monitor ou também no arquivo.
-- Medição: teste automático de alcance dinâmico (MENU > MEDIÇÃO). Trava o EI no mínimo, varre o obturador de 1/4 s até o menor tempo em meio stop sobre uma folha branca, mede sinal e ruído num recorte de 192×192 do canal verde e calcula os stops entre o clip e SNR 1 / SNR 2. Validado com dados simulados (erro de até 0,3 stop entre 10 e 12 stops).
-- Estilos de diretor (botão STYLE): Wes Anderson, Christopher Nolan, Lance Oppenheim, Denis Villeneuve, David Fincher, Wong Kar-wai, Stanley Kubrick, Sofia Coppola, Barry Jenkins, Terrence Malick, Michael Mann, Ari Aster e Glauber Rocha. Cada um é uma correção em LogC4/AWG4 (temperatura, contraste, CDL, tons em sombras e altas luzes, fade, ombro, saturação), gerada como LUT 33³ para o perfil ativo e aplicada no encaixe de look, mais grão, vinheta, linha de corte, guia e notas de filmagem. Exporta .cube para Download/ArriCam. São inspirações, sem ligação com os diretores.
+- Medição: teste automático de alcance dinâmico (Ajustes > Ferramentas). Trava o EI no mínimo, varre o obturador de 1/4 s até o menor tempo em meio stop sobre uma folha branca, mede sinal e ruído num recorte de 192×192 do canal verde e calcula os stops entre o clip e SNR 1 / SNR 2. Validado com dados simulados (erro de até 0,3 stop entre 10 e 12 stops).
 - Galeria: pastas em Movies/ArriCam, pasta de gravação, mover, compartilhar, apagar e player. Clipes antigos de Movies/AppleLogCam são movidos para lá na primeira abertura.
 
 ## Arquivos
@@ -52,6 +77,8 @@ O folheto da ALEXA 35 descreve a REVEAL como debayer (ADA-7), motor de cor (ACE4
 - `CameraController.kt`: Camera2, câmeras e lentes, controles.
 - `CaptureEngine.kt`: loop de frames, rotação, gravação.
 - `LogRenderer.kt`: shader com todas as curvas, gamuts, a renderização ARRI, os dois encaixes de LUT e as ferramentas do monitor.
-- `MainActivity.kt`, `Views.kt`: interface. `DrTest.kt`: teste de alcance dinâmico e gráfico. `Styles.kt`, `StylePanel.kt`: estilos de diretor. `CineMenu.kt`: menu. `Gallery.kt`: galeria. `Lut.kt`: leitura de .cube. `Settings.kt`: perfis e preferências.
+- `Film.kt`: leitura dos looks de película (`assets/film/*.flm`: cabeçalho JSON + LUT do negativo 33³ + LUT da cópia 49³ em half float).
+- `MainActivity.kt`, `Views.kt`, `Controls.kt`, `Sheet.kt`: interface e tela de ajustes. `DrTest.kt`: teste de alcance dinâmico. `Gallery.kt`: galeria. `Lut.kt`: leitura de .cube. `Settings.kt`: perfis e preferências.
+- `tools/film`: modelo espectral em Python (`model.py`), geração das LUTs (`gen_luts.py <pasta de saída>`) e a referência em numpy do shader (`sim.py`). Precisa de numpy, scipy e colour-science.
 
 Logs no logcat com a tag `ArriCam`.
