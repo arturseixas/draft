@@ -105,6 +105,8 @@ class CaptureEngine(private val context: Context, private val listener: Listener
     private val rnd = java.util.Random()
     private var weaveSmoothX = 0f
     private var weaveSmoothY = 0f
+    private var halOn = false
+    private var bloomOn = false
 
     @Volatile private var displayDeg = 0
     private val displayManager = context.getSystemService(DisplayManager::class.java)
@@ -433,15 +435,23 @@ class CaptureEngine(private val context: Context, private val listener: Listener
                 val o = filmOpts
                 nextWeave(o.weave)
                 val flick = 1f + fl.flicker * rnd.nextGaussian().toFloat().coerceIn(-2.5f, 2.5f)
-                if (o.halation && r.halOk && fl.hal.any { it > 0f }) {
+                val wantHal = o.halation && fl.hal.any { it > 0f }
+                val wantBloom = o.bloom && fl.bloom > 0f
+                if ((wantHal || wantBloom) && r.halOk) {
                     val hw = if (cw >= chh) 960 else (960f * cw / chh).toInt()
                     val hh = if (cw >= chh) (960f * chh / cw).toInt() else 960
                     val g = filmGeometry(fl, cw, chh)
                     val sNeg = 1.25f * fl.halUm
                     val sx = sNeg / g.pxUm * hw / cw
                     val sy = sNeg / (g.pxUm * fl.squeeze) * hh / chh
-                    halReady = r.renderHalation(previewMatrix, input, hw, hh, sx, sy)
+                    // bloom: raio em fração da largura do quadro; no anamórfico fica oval na horizontal
+                    val bw = maxOf(16, hw / 4)
+                    val bsx = if (wantBloom) fl.bloomFrac * bw * fl.squeeze else 0f
+                    val bsy = if (wantBloom) fl.bloomFrac * bw else 0f
+                    halReady = r.renderHalation(previewMatrix, input, hw, hh, sx, sy, bsx, bsy)
                 }
+                halOn = wantHal
+                bloomOn = wantBloom && r.bloomReady
                 previewParams.flicker = flick
                 recordParams.flicker = flick
             }
@@ -532,17 +542,20 @@ class CaptureEngine(private val context: Context, private val listener: Listener
         if (o.grain) {
             val gx = maxOf(px, fl.cellUm)
             val gy = maxOf(py, fl.cellUm)
-            val base = fl.grain / 1000f * 42.54f / kotlin.math.sqrt(gx * gy) * 0.5f
-            for (c in 0..2) p.grainSigma[c] = base * fl.grainRgb[c]
+            val base = 42.54f / kotlin.math.sqrt(gx * gy) * 0.5f / 1000f
+            for (c in 0..2) p.grainSigma[c] = base * fl.grain[c]
             p.grainCellX = gx / px
             p.grainCellY = gy / py
         } else {
             p.grainSigma.fill(0f)
         }
         p.grainMono = fl.mono
+        p.grainToe = fl.grainToe
         p.useHal = hal
         p.halFlip = halFlip
-        for (c in 0..2) p.hal[c] = fl.hal[c]
+        for (c in 0..2) p.hal[c] = if (halOn) fl.hal[c] else 0f
+        p.useBloom = hal && bloomOn
+        p.bloom = fl.bloom
         // espalhamento na emulsão: 4 leituras na diagonal; peso pelo desvio pedido
         val sxp = fl.softUm / px
         val syp = fl.softUm / py

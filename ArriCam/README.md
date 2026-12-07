@@ -17,18 +17,27 @@ O modo FILME passa cada quadro por um negativo e uma cópia de cinema, calculado
 4. LUT da cópia: densidade espectral do negativo (corantes + máscara laranja) na copiadora (halógena 3400 K com filtro KG3), luzes de cópia por canal acertadas para o cinza 18% sair neutro em densidade visual de LAD, curvas da Vision 2383, e projeção com lâmpada de xenônio (Kinoton 75P), adaptada para D65 e Rec.709 gamma 2.4.
 5. Efeitos do quadro: halation (luz que volta da base, 50 µm, mais forte na camada vermelha, com reforço nas altas luzes que o sensor clipou), espalhamento na emulsão (5 µm, a camada vermelha mais macia), vinheta da lente, oscilação de luz de 0,5% por quadro, tremor do projetor e as tarjas da proporção.
 
-| Look | Negativo | Bitola | Proporção | Referência |
+| Look | Negativo | Bitola | Proporção | Acabamento |
 |---|---|---|---|---|
-| 250D | Vision3 250D 5207 | 35 mm | quadro inteiro | |
-| 500T | Vision3 500T 5219 | 35 mm | quadro inteiro | |
-| 16 MM | Vision3 500T 7219 | Super 16 | quadro inteiro | |
-| NOLAN | Vision3 250D 5207 | IMAX 15-perf 65 mm | 1.43:1 | Oppenheimer, Dunkirk (cópias 70 mm em 2383) |
-| NOLAN P&B | Double-X 5222 (curva aproximada) | IMAX 65 mm | 1.43:1 | Oppenheimer, copiado em filme colorido |
-| WES | Vision3 200T 5213 | 35 mm Academy | 1.37:1 | Grand Budapest Hotel, marcação quente |
-| KUBRICK | Eastman 100T 5247 (aproximado a partir do 200T) | 35 mm | 1.85:1 | O Iluminado |
-| TARANTINO | Vision3 250D 5207 | 35 mm anamórfico 2x | 2.39:1 | grão esticado na horizontal |
+| 250D | Vision3 250D 5207 | 35 mm | quadro inteiro | neutro |
+| 500T | Vision3 500T 5219 | 35 mm | quadro inteiro | neutro |
+| 16 MM | Vision3 500T 7219 | Super 16 | quadro inteiro | neutro |
+| NOLAN | Vision3 250D 5207 | IMAX 15-perf 65 mm | 1.43:1 | fotoquímico, cópia 70 mm 2383 (Oppenheimer, Dunkirk) |
+| NOLAN P&B | Double-X 5222 (gama 0,65, RMS 14) | IMAX 65 mm | 1.43:1 | copiado em filme colorido, como no Oppenheimer |
+| WES 1930 | Vision3 200T 5213 | 35 mm Academy | 1.37:1 | desbotado e pastel (Grand Budapest, partes de 1930) |
+| WES 1960 | Vision3 200T 5213 | 35 mm anamórfico | 2.39:1 | quente, amarelo e verde realçados (partes de 1960) |
+| KUBRICK | Eastman 100T 5247 II (aproximado) | 35 mm | 1.85:1 | vermelhos fortes, verdes frios, céu claro, ~8 stops (O Iluminado) |
+| TARANTINO | Vision3 500T 5219 puxado | 35 mm anamórfico | 2.39:1 | Technicolor IB: cor cheia, pele funda, azul nas sombras |
 
-O 5247 e o 5222 não estão nos dados do spektrafilm: o 5247 usa o 200T com mais contraste, ombro mais cedo e mais acoplamento entre camadas; o 5222 é um negativo pancromático modelado (gama 0,64). Os outros são os estoques medidos.
+O acabamento de cada filme entra como marcação de laboratório/DI sobre o negativo, no espaço de exposição neutra equivalente (a saturação não mexe no cinza e os deslocamentos agem como luzes de cópia). O look desbotado do Wes 1930 usa pré-flash da cópia. Todas as cópias têm 0,15% de flare de projeção.
+
+Grão por camada (×1000, abertura de 48 µm, trecho reto, lido das fichas Kodak): 250D 5 / 6,5 / 13 (R/G/B), 500T 6 / 7,5 / 20, 200T 5 / 6 / 11, Double-X 14. No Vision3 o grão é mais forte no pé da curva (até 1,6×); no P&B cresce com a densidade. O 5247 usa valores estimados.
+
+Halation: 2% na camada vermelha e 0,6% na verde (Vision3 com remjet), raio de 50 µm, com reforço de até 16× nas fontes de luz que o sensor clipou. Bloom: brilho da lente de 0,6% a 1,6% da luz, raio de 2,5% do quadro (oval no anamórfico).
+
+Balanço de branco: no modo película a câmera fica fixa na luz do negativo (5500 K nos estoques D, 3200 K nos T), como filme de verdade. O botão 85 aparece nos estoques T para filmar de dia.
+
+O 5247 e o 5222 não estão nos dados do spektrafilm: o 5247 usa o 200T com mais contraste, pé e ombro mais curtos, mais acoplamento entre camadas e a marcação descrita acima; o 5222 é um negativo pancromático modelado.
 
 O arquivo do modo película sai em Rec.709 (é o look final). Para tratar depois, use o modo LOG.
 

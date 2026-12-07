@@ -29,11 +29,17 @@ class FilmLook(
     val aspect: Float,
     /** 2 para anamórfico: o grão fica esticado na horizontal depois de desespremer. */
     val squeeze: Float,
-    /** Granularidade RMS difusa (×1000, abertura de 48 µm) e peso por camada. */
-    val grain: Float,
-    val grainRgb: FloatArray,
+    /** Granularidade RMS difusa por camada (R, G, B), ×1000, abertura de 48 µm, trecho reto da curva. */
+    val grain: FloatArray,
+    /** Quanto o grão cresce no pé da curva (Vision3 tem o grão mais forte nas sombras). 0 no P&B. */
+    val grainToe: Float,
     val cellUm: Float,
     val mono: Boolean,
+    /** "D" (luz do dia, 5500 K) ou "T" (tungstênio, 3200 K). */
+    val balance: String,
+    /** Brilho da lente (fração da luz espalhada) e raio, como fração da largura do quadro. */
+    val bloom: Float,
+    val bloomFrac: Float,
     val hal: FloatArray,
     val halUm: Float,
     val softUm: Float,
@@ -45,7 +51,7 @@ class FilmLook(
 ) {
     companion object {
         /** Ordem no seletor da tela. */
-        val ORDER = listOf("k250d", "k500t", "s16", "nolan", "nolanbw", "wes", "kubrick", "tarantino")
+        val ORDER = listOf("k250d", "k500t", "s16", "nolan", "nolanbw", "wes", "wes60", "kubrick", "tarantino")
 
         fun load(context: Context, id: String): FilmLook {
             context.assets.open("film/$id.flm").use { raw ->
@@ -88,10 +94,13 @@ class FilmLook(
                     frameMm = h.getDouble("frameMm").toFloat(),
                     aspect = h.getDouble("aspect").toFloat(),
                     squeeze = h.optDouble("squeeze", 1.0).toFloat(),
-                    grain = h.getDouble("grain").toFloat(),
-                    grainRgb = floats("grainRgb"),
+                    grain = floats("grain"),
+                    grainToe = h.optDouble("grainToe", 0.6).toFloat(),
                     cellUm = h.getDouble("cellUm").toFloat(),
                     mono = h.optBoolean("mono", false),
+                    balance = h.optString("balance", "D"),
+                    bloom = h.optDouble("bloom", 0.008).toFloat(),
+                    bloomFrac = h.optDouble("bloomFrac", 0.025).toFloat(),
                     hal = floats("hal"),
                     halUm = h.getDouble("halUm").toFloat(),
                     softUm = h.getDouble("softUm").toFloat(),
@@ -148,5 +157,6 @@ data class FilmOpts(
     val grain: Boolean = true,
     val halation: Boolean = true,
     val weave: Boolean = true,
-    val matte: Boolean = true
+    val matte: Boolean = true,
+    val bloom: Boolean = true
 )

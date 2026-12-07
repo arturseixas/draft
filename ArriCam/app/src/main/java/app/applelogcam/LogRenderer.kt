@@ -46,6 +46,9 @@ class LogRenderer {
         /** Matriz BT.2020 linear -> exposição das camadas, já em column-major para o GL. */
         val filmM = FloatArray(9)
         val grainSigma = FloatArray(3)
+        var grainToe = 0.6f
+        var bloom = 0f
+        var useBloom = false
         var grainCellX = 1f
         var grainCellY = 1f
         var grainMono = false
@@ -187,6 +190,10 @@ uniform vec4 uPrtMap;
 uniform vec3 uGrainSigma;
 uniform vec2 uGrainCell;
 uniform int uGrainMono;
+uniform float uGrainToe;
+uniform float uBloom;
+uniform int uUseBloom;
+uniform highp sampler2D uBloomTex;
 uniform vec3 uHal;
 uniform int uUseHal;
 uniform int uHalFlip;
@@ -446,9 +453,20 @@ vec3 filmRender(vec2 tc, vec3 refl) {
         vec3 h = uFilmM * max(texture(uHalTex, hs).rgb, 0.0);
         e = (e + uHal * h) / (1.0 + uHal);
     }
+    if (uUseBloom == 1) {
+        // brilho da lente: uma fração da luz se espalha num raio grande antes de chegar ao filme
+        vec2 bs = vScreen;
+        if (uHalFlip == 1) bs.x = 1.0 - bs.x;
+        vec3 bl = uFilmM * max(texture(uBloomTex, bs).rgb, 0.0);
+        e = (e + uBloom * bl) / (1.0 + uBloom);
+    }
     vec3 le = log(max(e, 1e-6)) * 0.4342944819;
     vec3 d = texture(uNeg, clamp((le - uNegMap.x) * uNegMap.y, 0.0, 1.0) * uNegMap.z + uNegMap.w).rgb;
-    if (uGrainSigma.g > 0.0) d += grainNoise() * uGrainSigma * sqrt(max(d, 0.02));
+    if (uGrainSigma.g > 0.0) {
+        // P&B: o grão de prata cresce com a densidade. Vision3: mais forte no pé da curva (sombras do negativo)
+        vec3 shape = (uGrainMono == 1) ? sqrt(max(d, 0.02)) : 1.0 + uGrainToe * exp(-max(d, 0.0) / 0.3);
+        d += grainNoise() * uGrainSigma * shape;
+    }
     vec3 col = texture(uPrt, clamp((d - uPrtMap.x) * uPrtMap.y, 0.0, 1.0) * uPrtMap.z + uPrtMap.w).rgb;
     if (vScreen.x < uMatte.x || vScreen.x > uMatte.z || vScreen.y < uMatte.y || vScreen.y > uMatte.w) col = vec3(0.0);
     return col;
@@ -477,7 +495,9 @@ void main() {
         // fonte da halation: luz da cena, com reforço onde o sensor clipou (a luz real era maior)
         float clipv = (uInputHlg == 1) ? 3.77 : 1.0;
         float pk = max(refl.r, max(refl.g, refl.b));
-        float boost = 1.0 + 3.0 * clamp((pk - 0.85 * clipv) / (0.15 * clipv), 0.0, 1.0);
+        // fontes de luz clipadas eram muito mais fortes do que o sensor registrou
+        float t = clamp((pk - 0.85 * clipv) / (0.15 * clipv), 0.0, 1.0);
+        float boost = 1.0 + 15.0 * t * t;
         fragColor = vec4(max(refl, 0.0) * boost, 1.0);
         return;
     }
@@ -517,7 +537,7 @@ void main() {
             "uOut", "uInputHlg", "uTools", "uZebra", "uPeaking", "uFalseColor", "uTexel", "uClipStop", "uTone",
             "uLut", "uLook", "uUseLut", "uUseLook", "uLutIn", "uLutDomain", "uLutScale", "uLookDomain", "uLookScale",
             "uSeed", "uWeave", "uPass", "uFilm", "uFilmM", "uNeg", "uPrt", "uNegMap", "uPrtMap",
-            "uGrainSigma", "uGrainCell", "uGrainMono", "uHal", "uUseHal", "uHalFlip", "uHalTex", "uSoft",
+            "uGrainSigma", "uGrainCell", "uGrainMono", "uGrainToe", "uBloom", "uUseBloom", "uBloomTex", "uHal", "uUseHal", "uHalFlip", "uHalTex", "uSoft",
             "uFlicker", "uVignette", "uMatte", "uFrameAspect"
         )
 
@@ -613,6 +633,12 @@ void main() {
     private val halTex = IntArray(2)
     private var halW = 0
     private var halH = 0
+    private val bloomFbo = IntArray(2)
+    private val bloomTex = IntArray(2)
+    private var bloomW = 0
+    private var bloomH = 0
+    var bloomReady = false
+        private set
     var halOk = true
         private set
     private val bw = FloatArray(5)
@@ -769,6 +795,21 @@ void main() {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         halW = w
         halH = h
+        bloomW = maxOf(16, w / 4)
+        bloomH = maxOf(16, h / 4)
+        GLES20.glGenTextures(2, bloomTex, 0)
+        GLES30.glGenFramebuffers(2, bloomFbo, 0)
+        for (i in 0..1) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bloomTex[i])
+            GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, bloomW, bloomH, 0, GLES20.GL_RGBA, GLES30.GL_HALF_FLOAT, null)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbo[i])
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, bloomTex[i], 0)
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         return true
     }
 
@@ -777,24 +818,44 @@ void main() {
         if (halTex[0] != 0) GLES20.glDeleteTextures(2, halTex, 0)
         halFbo[0] = 0; halFbo[1] = 0; halTex[0] = 0; halTex[1] = 0
         halW = 0; halH = 0
+        if (bloomFbo[0] != 0) GLES30.glDeleteFramebuffers(2, bloomFbo, 0)
+        if (bloomTex[0] != 0) GLES20.glDeleteTextures(2, bloomTex, 0)
+        bloomFbo[0] = 0; bloomFbo[1] = 0; bloomTex[0] = 0; bloomTex[1] = 0
+        bloomReady = false
     }
 
     /**
      * Halation: luz da cena num FBO pequeno, borrada em dois passes. [sigmaX]/[sigmaY] em texels desse FBO.
      * Devolve false se não deu para fazer (o draw então segue sem halation).
      */
-    fun renderHalation(texMatrix: FloatArray, input: Input, w: Int, h: Int, sigmaX: Float, sigmaY: Float): Boolean {
+    fun renderHalation(
+        texMatrix: FloatArray, input: Input, w: Int, h: Int, sigmaX: Float, sigmaY: Float,
+        bloomSigmaX: Float = 0f, bloomSigmaY: Float = 0f
+    ): Boolean {
         if (!ensureHal(w, h)) return false
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, halFbo[0])
-        // não deixa a textura de destino presa na unidade 5 durante o passe
+        // não deixa as texturas de destino presas nas unidades 5 e 6 durante os passes
         GLES20.glActiveTexture(GLES20.GL_TEXTURE5)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE6)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         draw(texMatrix, input, halParams, 0, 0, w, h)
+        if (bloomSigmaX > 0f) {
+            // bloom: reduz a luz da cena para 1/4 e borra com raio grande
+            blurPass(halTex[0], bloomFbo[0], 1f / w, 0f, 1.5f, bloomW, bloomH)
+            blurPass(bloomTex[0], bloomFbo[1], 1f / bloomW, 0f, bloomSigmaX, bloomW, bloomH)
+            blurPass(bloomTex[1], bloomFbo[0], 0f, 1f / bloomH, bloomSigmaY, bloomW, bloomH)
+            bloomReady = true
+        } else {
+            bloomReady = false
+        }
         blurPass(halTex[0], halFbo[1], 1f / w, 0f, sigmaX, w, h)
         blurPass(halTex[1], halFbo[0], 0f, 1f / h, sigmaY, w, h)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         return true
     }
+
+    val bloomWidth get() = bloomW
 
     private fun blurPass(src: Int, dst: Int, dx: Float, dy: Float, sigma: Float, w: Int, h: Int) {
         blurKernel(sigma, bw, bo)
@@ -945,6 +1006,9 @@ void main() {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE5)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (p.pass == 0 && p.useHal) halTex[0] else 0)
         GLES20.glUniform1i(u("uHalTex"), 5)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE6)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (p.pass == 0 && p.useBloom && bloomReady) bloomTex[0] else 0)
+        GLES20.glUniform1i(u("uBloomTex"), 6)
         if (useFilm && f != null) {
             GLES20.glUniformMatrix3fv(u("uFilmM"), 1, false, p.filmM, 0)
             GLES20.glUniform4f(u("uNegMap"), f.negLo, 1f / (f.negHi - f.negLo), (f.negN - 1f) / f.negN, 0.5f / f.negN)
@@ -952,6 +1016,9 @@ void main() {
             GLES20.glUniform3f(u("uGrainSigma"), p.grainSigma[0], p.grainSigma[1], p.grainSigma[2])
             GLES20.glUniform2f(u("uGrainCell"), p.grainCellX, p.grainCellY)
             GLES20.glUniform1i(u("uGrainMono"), if (p.grainMono) 1 else 0)
+            GLES20.glUniform1f(u("uGrainToe"), p.grainToe)
+            GLES20.glUniform1f(u("uBloom"), p.bloom)
+            GLES20.glUniform1i(u("uUseBloom"), if (p.useBloom && bloomReady && bloomTex[0] != 0) 1 else 0)
             GLES20.glUniform3f(u("uHal"), p.hal[0], p.hal[1], p.hal[2])
             GLES20.glUniform1i(u("uUseHal"), if (p.useHal && halTex[0] != 0) 1 else 0)
             GLES20.glUniform1i(u("uHalFlip"), if (p.halFlip) 1 else 0)
@@ -962,6 +1029,7 @@ void main() {
             GLES20.glUniform1f(u("uFrameAspect"), p.frameAspect)
         } else {
             GLES20.glUniform1i(u("uUseHal"), 0)
+            GLES20.glUniform1i(u("uUseBloom"), 0)
         }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId)

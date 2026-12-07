@@ -119,6 +119,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private lateinit var modePill: TextView
     private lateinit var resPill: TextView
     private lateinit var fpsPill: TextView
+    private lateinit var filterPill: TextView
     private lateinit var recPill: TextView
     private lateinit var meter: AudioMeter
     private lateinit var bottomStack: LinearLayout
@@ -262,7 +263,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         e.setLook(currentLook)
         e.setFilm(currentFilm)
         pushMonitor()
-        e.start(s, settings.front, settings.height, settings.openGate, settings.fps, controls)
+        e.start(s, settings.front, settings.height, settings.openGate, settings.fps, ec())
     }
 
     // ================================================================ montagem da interface
@@ -317,6 +318,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         modePill = pill("FILME") { toggleMode() }
         resPill = pill("4K") { cycleResolution() }
         fpsPill = pill("24") { cycleFps() }
+        filterPill = pill("85") { toggle85() }
         meter = AudioMeter(this).apply { visibility = View.GONE }
         root.addView(sideA, FrameLayout.LayoutParams(MATCH, WRAP))
 
@@ -487,7 +489,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private fun arrangeBars(portrait: Boolean) {
         if (barsPortrait == portrait) return
         barsPortrait = portrait
-        for (v in listOf(torchBtn, adjustBtn, gearBtn, modePill, resPill, fpsPill, meter, thumb, recordButton, flipBtn)) detach(v)
+        for (v in listOf(torchBtn, adjustBtn, gearBtn, modePill, resPill, fpsPill, filterPill, meter, thumb, recordButton, flipBtn)) detach(v)
         sideA.removeAllViews()
         sideB.removeAllViews()
         val s = dpi(40)
@@ -499,6 +501,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             sideA.addView(modePill, lpl(WRAP, WRAP))
             sideA.addView(resPill, lpl(WRAP, WRAP, l = dpi(6)))
             sideA.addView(fpsPill, lpl(WRAP, WRAP, l = dpi(6)))
+            sideA.addView(filterPill, lpl(WRAP, WRAP, l = dpi(6)))
             sideA.addView(View(this), lpl(0, 1, weight = 1f))
             sideA.addView(adjustBtn, lpl(s, s, r = dpi(10)))
             sideA.addView(gearBtn, lpl(s, s))
@@ -519,6 +522,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             sideA.addView(modePill, lpl(WRAP, WRAP))
             sideA.addView(resPill, lpl(WRAP, WRAP, t = dpi(8)))
             sideA.addView(fpsPill, lpl(WRAP, WRAP, t = dpi(8)))
+            sideA.addView(filterPill, lpl(WRAP, WRAP, t = dpi(8)))
             sideA.addView(View(this), lpl(1, 0, weight = 1f))
             sideA.addView(meter, lpl(WRAP, WRAP))
             sideB.orientation = LinearLayout.VERTICAL
@@ -585,6 +589,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         settings.filmMode = !settings.filmMode
         settings.save()
         pushMonitor()
+        pushControls()
         refreshAll()
         overlay.flash(if (settings.filmMode) "Película · ${currentFilm?.title ?: ""}" else "Log · ${settings.profile.label}")
     }
@@ -629,6 +634,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 currentFilm = look
                 engine?.setFilm(look)
                 pushMonitor()
+                pushControls()
+                refreshPills()
                 if (settings.filmMode) overlay.flash(look.title)
             }
         }.start()
@@ -653,6 +660,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         if (list.isEmpty()) return
         val i = list.indexOf(fps)
         changeFps(list[(i + 1) % list.size])
+    }
+
+    /** Filtro 85: converte luz do dia em 3200 K para os estoques de tungstênio. */
+    private fun toggle85() {
+        settings.filter85 = !settings.filter85
+        settings.save()
+        pushControls()
+        refreshPills()
+        overlay.flash(if (settings.filter85) "Filtro 85 · luz do dia" else "Sem filtro · 3200 K")
     }
 
     private fun toggleTorch() {
@@ -707,7 +723,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         val ny = (y - content.top) / content.height()
         val rect = e.meteringRect(nx, ny) ?: return
         controls = controls.copy(focusMode = CamControls.FOCUS_POINT, aeLock = false)
-        e.setRegion(rect, true, controls)
+        e.setRegion(rect, true, ec())
         overlay.showFocus(x, y, false)
         overlay.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         ui.removeCallbacks(lockRunnable)
@@ -717,7 +733,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
 
     private val lockRunnable = Runnable {
         controls = controls.copy(aeLock = true)
-        engine?.updateControls(controls)
+        engine?.updateControls(ec())
         overlay.setLocked(true)
         overlay.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         refreshChips()
@@ -726,7 +742,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private fun resetFocus() {
         ui.removeCallbacks(lockRunnable)
         controls = controls.copy(focusMode = CamControls.FOCUS_CONTINUOUS, aeLock = false)
-        engine?.setRegion(null, false, controls)
+        engine?.setRegion(null, false, ec())
         overlay.hideFocus()
         overlay.flash("Foco automático contínuo")
         refreshChips()
@@ -738,7 +754,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         zoomAnim?.cancel()
         if (!animate) {
             controls = controls.copy(zoom = t)
-            engine?.updateControls(controls)
+            engine?.updateControls(ec())
             lensBar.zoom = t
             return
         }
@@ -748,7 +764,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             addUpdateListener {
                 val z = it.animatedValue as Float
                 controls = controls.copy(zoom = z)
-                engine?.updateControls(controls)
+                engine?.updateControls(ec())
                 lensBar.zoom = z
             }
             start()
@@ -972,12 +988,28 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         antibanding = settings.antibanding
     )
 
+    /** Balanço de branco que vai para a câmera: no modo película fica fixo na luz do negativo. */
+    private fun filmWbMode(): Int? {
+        val f = currentFilm ?: return null
+        if (!settings.filmMode || !settings.filmWb || controls.awbMode != CameraMetadata.CONTROL_AWB_MODE_AUTO) return null
+        val want = if (f.balance == "T" && !settings.filter85) CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT
+        else CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT
+        val inf = info
+        if (inf != null && !inf.awbModes.contains(want)) return null
+        return want
+    }
+
+    private fun ec(): CamControls {
+        val m = filmWbMode() ?: return controls
+        return controls.copy(awbMode = m)
+    }
+
     private fun reconfigure() {
-        engine?.reconfigure(settings.front, settings.height, settings.openGate, settings.fps, controls)
+        engine?.reconfigure(settings.front, settings.height, settings.openGate, settings.fps, ec())
     }
 
     private fun pushControls() {
-        engine?.updateControls(controls)
+        engine?.updateControls(ec())
         refreshChips()
     }
 
@@ -993,7 +1025,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         )
         engine?.profile = settings.profile
         engine?.filmMode = settings.filmMode
-        engine?.filmOpts = FilmOpts(settings.filmGrain, settings.filmHalation, settings.filmWeave, settings.filmMatte)
+        engine?.filmOpts = FilmOpts(settings.filmGrain, settings.filmHalation, settings.filmWeave, settings.filmMatte, settings.filmBloom)
         overlay.grid = settings.grid
         overlay.symmetry = settings.symmetry
         // no modo película com tarjas a proporção já está na imagem
@@ -1272,8 +1304,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
                 if (film != null) film.detail else ""
             ) {
                 if (!settings.filmMode) emptyList() else listOf(
-                    toggle("Grão", "Grão do negativo, pelo tamanho do quadro e pela resolução.", { settings.filmGrain }) { settings.filmGrain = it },
-                    toggle("Halation", "Brilho avermelhado em volta de luzes fortes.", { settings.filmHalation }) { settings.filmHalation = it },
+                    toggle("Luz do filme", "A câmera fica fixa na luz do negativo (5500 K nos D, 3200 K nos T), como no filme. " +
+                        "Luz de tungstênio fica laranja no 250D; luz do dia fica azul nos T sem o filtro 85.", { settings.filmWb }) {
+                        settings.filmWb = it
+                        pushControls()
+                    },
+                    toggle("Filtro 85", "Para estoques de tungstênio de dia (também no botão 85 em cima).", { settings.filter85 },
+                        enabled = { settings.filmWb && currentFilm?.balance == "T" }) {
+                        settings.filter85 = it
+                        pushControls()
+                    },
+                    toggle("Grão", "Grão de cada camada do negativo, pelas fichas da Kodak, no tamanho do quadro e da resolução.", { settings.filmGrain }) { settings.filmGrain = it },
+                    toggle("Halation", "Brilho avermelhado em volta de luzes fortes (luz que volta da base do filme).", { settings.filmHalation }) { settings.filmHalation = it },
+                    toggle("Bloom", "Brilho largo da lente em volta das altas luzes.", { settings.filmBloom }) { settings.filmBloom = it },
                     toggle("Tremor do projetor", "A imagem treme de leve, como numa cópia projetada.", { settings.filmWeave }) { settings.filmWeave = it },
                     toggle("Tarjas da proporção", "Grava as tarjas pretas da proporção do filme (1.37, 1.43, 1.85, 2.39).", { settings.filmMatte }) { settings.filmMatte = it }
                 )
@@ -1398,6 +1441,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         modePill.setTextColor(if (settings.filmMode) Ui.AMBER else Ui.CREAM)
         resPill.text = if (settings.openGate) "OPEN GATE" else if (settings.height >= 2160) "4K" else "HD"
         fpsPill.text = "$fps"
+        val t = settings.filmMode && settings.filmWb && currentFilm?.balance == "T"
+        filterPill.visibility = if (t) View.VISIBLE else View.GONE
+        filterPill.setTextColor(if (settings.filter85) Ui.AMBER else Ui.CREAM)
+        filterPill.background = rounded(14f, 0x59000000, if (settings.filter85) Ui.AMBER else 0)
     }
 
     private fun refreshChips() {
@@ -1421,9 +1468,16 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
             disabled = !controls.aeAuto
         }
         chips[Param.WB]?.apply {
-            value = WB_OPTIONS.firstOrNull { it.mode == controls.awbMode }?.label ?: "AUTO"
-            badge = if (controls.awbLock) "TRAVA" else null
-            auto = controls.awbMode == CameraMetadata.CONTROL_AWB_MODE_AUTO
+            val fm = filmWbMode()
+            if (fm != null) {
+                value = WB_OPTIONS.firstOrNull { it.mode == fm }?.label ?: "AUTO"
+                badge = "FILME"
+                auto = false
+            } else {
+                value = WB_OPTIONS.firstOrNull { it.mode == controls.awbMode }?.label ?: "AUTO"
+                badge = if (controls.awbLock) "TRAVA" else null
+                auto = controls.awbMode == CameraMetadata.CONTROL_AWB_MODE_AUTO
+            }
         }
         chips[Param.FOCUS]?.apply {
             if (inf != null && inf.minFocusDiopters <= 0f) {
@@ -1481,10 +1535,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         }
         if (!info.manualSensor && !controls.aeAuto) controls = controls.copy(aeAuto = true)
         val z = controls.zoom.coerceIn(info.zoomRange.lower, info.zoomRange.upper)
-        if (z != controls.zoom) {
-            controls = controls.copy(zoom = z)
-            engine?.updateControls(controls)
-        }
+        if (z != controls.zoom) controls = controls.copy(zoom = z)
+        engine?.updateControls(ec())
         lensBar.stops = info.lensStops
         lensBar.zoom = controls.zoom
         lensBar.visibility = if (openParam == null) View.VISIBLE else View.GONE
@@ -1571,7 +1623,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         drIntro = false
         drRight.visibility = View.GONE
         drText.text = "Preparando…"
-        e.startDrTest(controls)
+        e.startDrTest(ec())
     }
 
     private fun cancelDr() {
@@ -1607,7 +1659,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
         drIntro = false
         drBanner.visibility = View.GONE
         showMeasureBox(false)
-        engine?.updateControls(controls)
+        engine?.updateControls(ec())
         showDrResult(result)
     }
 

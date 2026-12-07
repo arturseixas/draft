@@ -94,26 +94,45 @@ def interp_curves(logE_px, logE, curves):
     return out
 
 
+def reshape_sens(sens, shift, narrow):
+    """Desloca (nm) e estreita/alarga cada curva de sensibilidade em volta do próprio pico."""
+    out = sens.copy()
+    for c in range(3):
+        if shift[c] == 0.0 and narrow[c] == 1.0:
+            continue
+        sc = sens[:, c]
+        pk = WL[np.argmax(sc)]
+        src = pk + (WL - shift[c] - pk) * narrow[c]
+        out[:, c] = np.interp(src, WL, sc, left=0.0, right=0.0)
+    return out
+
+
 class Negative:
     """Câmera -> densidade CMY do negativo (sem a base)."""
 
     # Acopladores DIR (inibição na mesma camada e entre camadas), linha doadora -> coluna receptora.
-    def __init__(self, stock: Stock, couplers=1.0, gamma=1.0, shoulder=None, sat_couplers=1.0):
+    def __init__(self, stock: Stock, couplers=1.0, gamma=1.0, shoulder=None, sat_couplers=1.0,
+                 shift=(0.0, 0.0, 0.0), narrow=(1.0, 1.0, 1.0), toe_at=None, toe_k=1.0):
         self.s = stock
         ill = illuminant(stock.ref_illum)
+        sens = reshape_sens(stock.sens, shift, narrow)
+        self.sens = sens
         # exposição por camada a partir de RGB linear 709 (base Mallett), normalizada no cinza 18% (verde = 1)
-        k = (BASIS_709 * ill[:, None]).T @ stock.sens  # 3 (rgb) x 3 (camadas)
-        mid = (0.184 * ill) @ stock.sens
+        k = (BASIS_709 * ill[:, None]).T @ sens  # 3 (rgb) x 3 (camadas)
+        mid = (0.184 * ill) @ sens
         self.M709 = (k / mid[1]).T  # camadas x rgb
         self.M2020 = self.M709 @ M2020_TO_709
         curves = stock.curves.copy()
         logE = stock.logE
-        if gamma != 1.0 or shoulder is not None:
+        if gamma != 1.0 or shoulder is not None or toe_at is not None:
             # variação de contraste em torno do cinza médio (para emular estoques antigos)
             e0 = 0.0
             new = np.empty_like(curves)
             for c in range(3):
                 x = e0 + (logE - e0) * gamma
+                if toe_at is not None:
+                    # pé mais curto: abaixo de toe_at a exposição cai mais rápido (sombras esmagadas)
+                    x = np.where(x < toe_at, toe_at + (x - toe_at) * toe_k, x)
                 v = np.interp(x, logE, curves[:, c])
                 if shoulder is not None:
                     # ombro mais cedo: comprime acima de shoulder (logE) com saturação suave
@@ -158,8 +177,10 @@ class PrintChain:
     """Densidade do negativo -> imagem projetada (Rec.709 linear, branco da cópia = 1)."""
 
     def __init__(self, neg_spectral_fn, neg_mid_cmy, print_stock: Stock, mid_target=0.10,
-                 timing=(0.0, 0.0, 0.0), bw=False):
+                 timing=(0.0, 0.0, 0.0), bw=False, flash=0.0, flare=0.0015):
         self.p = print_stock
+        self.flash = flash
+        self.flare = flare
         self.neg_spectral = neg_spectral_fn
         self.lamp = illuminant("TH-KG3")
         self.proj = illuminant("K75P")
@@ -171,6 +192,8 @@ class PrintChain:
         self.cat = colour.adaptation.matrix_chromatic_adaptation_VonKries(
             self.white_xyz / self.white_xyz[1], D65_XYZ, transform="CAT02")
         self.gain_log = np.zeros(3)
+        self.raw_mid = None
+        self.raw_mid = self.print_raw(np.asarray(neg_mid_cmy, dtype=float)[None, :])[0]
         self._balance(neg_mid_cmy, mid_target)
         self.gain_log = self.gain_log + np.array(timing)
 
@@ -179,7 +202,11 @@ class PrintChain:
         return np.einsum("...l,lk->...k", T * self.lamp, self.sens)
 
     def print_density(self, neg_cmy):
-        raw = np.fmax(self.print_raw(neg_cmy), 1e-12)
+        raw = self.print_raw(neg_cmy)
+        if self.flash > 0.0 and self.raw_mid is not None:
+            # pré-flash da cópia: luz uniforme que levanta os pretos (look desbotado)
+            raw = raw + self.flash * self.raw_mid
+        raw = np.fmax(raw, 1e-12)
         logE = np.log10(raw) + self.gain_log
         return interp_curves(logE, self.p.logE, self.p.curves)
 
@@ -189,7 +216,9 @@ class PrintChain:
         xyz = light @ CMFS / (self.proj @ CMFS[:, 1])
         xyz = xyz / self.Ynorm
         xyz = np.einsum("ij,...j->...i", self.cat, xyz)
-        return np.einsum("ij,...j->...i", XYZ_TO_709, xyz)
+        rgb = np.einsum("ij,...j->...i", XYZ_TO_709, xyz)
+        # flare da lente do projetor e da sala: um pouco de luz branca espalhada por toda a tela
+        return rgb + self.flare
 
     def render(self, neg_cmy):
         return self.project(self.print_density(neg_cmy))
@@ -250,6 +279,7 @@ class BWNegative:
         x0 = brentq(lambda v: np.interp(0.0, x, curve(v)) - mid_density, -3.0, 1.0)
         d = curve(x0)
         self.curve = d
+        self.curves = np.stack([d, d, d], axis=1)
         self.base = base
 
     def exposure(self, rgb2020):
@@ -265,3 +295,55 @@ class BWNegative:
         # prata: densidade quase plana no espectro (levemente maior no azul)
         flat = 1.0 + 0.06 * (550.0 - WL) / 170.0
         return d_cmy.mean(axis=-1, keepdims=True) * flat + self.base
+
+
+class Grade:
+    """
+    Marcação de laboratório / DI feita sobre o negativo, no espaço de exposição neutra equivalente
+    (para cada camada, a exposição que um cinza precisaria para dar aquela densidade). Assim a saturação
+    não mexe no neutro e os deslocamentos agem como luzes de cópia.
+
+    Cor em coordenadas oponentes: a = R - G, b = (R + G)/2 - B. Ângulo 0 = amarelo, ~0.8 = pele,
+    ~1.2 = vermelho, ~-1.1 = verde, ~-2.1 = ciano, ~-2.5 = céu, ~-2.9 = azul.
+    tweaks: lista de (centro, largura, ganho de croma, rotação em rad, mudança de luminância em logE).
+    """
+
+    def __init__(self, neg, sat=1.0, tweaks=(), offset=(0.0, 0.0, 0.0), shadow_tint=(0.0, 0.0, 0.0),
+                 high_tint=(0.0, 0.0, 0.0)):
+        self.logE = neg.s.logE if hasattr(neg, "s") else neg.logE
+        c = neg.curves
+        self.curves = c + np.linspace(0, 1e-6, len(c))[:, None]
+        self.sat = sat
+        self.tweaks = tweaks
+        self.offset = np.array(offset)
+        self.shadow_tint = np.array(shadow_tint)
+        self.high_tint = np.array(high_tint)
+
+    def apply(self, D):
+        e = np.empty_like(D)
+        for k in range(3):
+            e[..., k] = np.interp(D[..., k], self.curves[:, k], self.logE)
+        m = e.mean(axis=-1)
+        ch = e - m[..., None]
+        a = ch[..., 0] - ch[..., 1]
+        b = 0.5 * (ch[..., 0] + ch[..., 1]) - ch[..., 2]
+        r = np.hypot(a, b) * self.sat
+        ang = np.arctan2(a, b)
+        presence = np.clip(np.hypot(a, b) / 0.2, 0.0, 1.0)
+        for (c0, wd, gain, rot, light) in self.tweaks:
+            d = np.angle(np.exp(1j * (ang - c0)))
+            w = np.exp(-(d / wd) ** 2) * presence
+            r = r * (1.0 + (gain - 1.0) * w)
+            ang = ang + rot * w
+            m = m + light * w
+        a = r * np.sin(ang)
+        b = r * np.cos(ang)
+        rg = b / 1.5
+        ch = np.stack([(a + rg) / 2.0, (rg - a) / 2.0, -rg], axis=-1)
+        ws = 1.0 / (1.0 + np.exp((m + 1.0) / 0.35))
+        wh = 1.0 / (1.0 + np.exp(-(m - 0.8) / 0.35))
+        e2 = m[..., None] + ch + self.offset + ws[..., None] * self.shadow_tint + wh[..., None] * self.high_tint
+        out = np.empty_like(D)
+        for k in range(3):
+            out[..., k] = np.interp(e2[..., k], self.logE, self.curves[:, k])
+        return out

@@ -66,6 +66,11 @@ class CamSettings(private val prefs: SharedPreferences) {
     var filmHalation = prefs.getBoolean("filmHal", true)
     var filmWeave = prefs.getBoolean("filmWeave", true)
     var filmMatte = prefs.getBoolean("filmMatte", true)
+    var filmBloom = prefs.getBoolean("filmBloom", true)
+    /** Câmera fixa na luz para a qual o negativo foi feito (5500 K ou 3200 K), em vez do branco automático. */
+    var filmWb = prefs.getBoolean("filmWb", true)
+    /** Filtro 85 na frente da lente (estoques de tungstênio de dia). */
+    var filter85 = prefs.getBoolean("filter85", false)
 
     fun save() {
         prefs.edit()
@@ -105,6 +110,9 @@ class CamSettings(private val prefs: SharedPreferences) {
             .putBoolean("filmHal", filmHalation)
             .putBoolean("filmWeave", filmWeave)
             .putBoolean("filmMatte", filmMatte)
+            .putBoolean("filmBloom", filmBloom)
+            .putBoolean("filmWb", filmWb)
+            .putBoolean("filter85", filter85)
             .apply()
     }
 }
