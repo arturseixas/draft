@@ -32,9 +32,7 @@ data class MonitorOpts(
     val peaking: Boolean = false,
     val falseColor: Boolean = false,
     val magnify: Float = 1f,
-    val arriLook: Boolean = true,
-    val grain: Float = 0f,
-    val vignette: Float = 0f
+    val arriLook: Boolean = true
 )
 
 class RecordConfig(
@@ -44,8 +42,8 @@ class RecordConfig(
     val audio: Boolean,
     val folder: String,
     val burnLut: Boolean,
-    val grain: Float = 0f,
-    val vignette: Float = 0f
+    /** Modo película: o arquivo sai com o look de película gravado (Rec.709). */
+    val film: Boolean = false
 )
 
 /**
@@ -98,6 +96,15 @@ class CaptureEngine(private val context: Context, private val listener: Listener
     @Volatile var profile = Profile.LOGC4
     private var currentLut: CubeLut? = null
     private var currentLook: CubeLut? = null
+
+    // Película
+    @Volatile var filmMode = false
+    @Volatile var filmOpts = FilmOpts()
+    @Volatile private var filmLook: FilmLook? = null
+    private var filmFrame = 0L
+    private val rnd = java.util.Random()
+    private var weaveSmoothX = 0f
+    private var weaveSmoothY = 0f
 
     @Volatile private var displayDeg = 0
     private val displayManager = context.getSystemService(DisplayManager::class.java)
@@ -166,6 +173,7 @@ class CaptureEngine(private val context: Context, private val listener: Listener
                 renderer = r
                 currentLut?.let { r.setLut(it) }
                 currentLook?.let { r.setLook(it) }
+                filmLook?.let { r.setFilm(it) }
                 val st = SurfaceTexture(r.texId)
                 st.setOnFrameAvailableListener({ drawFrame() }, gl)
                 surfaceTexture = st
@@ -301,6 +309,22 @@ class CaptureEngine(private val context: Context, private val listener: Listener
         }
     }
 
+    /** Carrega o look de película (LUTs já lidas do asset). */
+    fun setFilm(look: FilmLook?) {
+        gl.post {
+            filmLook = look
+            val r = renderer ?: return@post
+            try {
+                egl?.let { e -> eglPreview?.let { e.makeCurrent(it) } }
+                r.setFilm(look)
+            } catch (t: Throwable) {
+                Log.w(TAG, "setFilm: ${t.message}")
+            }
+        }
+    }
+
+    val filmActive get() = filmMode && filmLook != null
+
     fun audioLevels(): FloatArray {
         val a = audio ?: return floatArrayOf(0f, 0f)
         return floatArrayOf(a.levelL, a.levelR)
@@ -390,8 +414,10 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             val m = monitor
             val prof = profile
             val builtin = if (m.arriLook) LogRenderer.OUT_ARRI709 else LogRenderer.OUT_709
-            previewParams.useLut = m.lut && r.hasLut
-            previewParams.useLook = m.lut && r.hasLook && !prof.sdr
+            val fl = if (filmMode) filmLook else null
+            previewParams.film = fl != null
+            previewParams.useLut = fl == null && m.lut && r.hasLut
+            previewParams.useLook = fl == null && m.lut && r.hasLook && !prof.sdr
             previewParams.lutIn = prof.out
             previewParams.out = if (m.lut) builtin else prof.out
             previewParams.tools = true
@@ -399,8 +425,26 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             previewParams.peaking = m.peaking
             previewParams.falseColor = m.falseColor
             previewParams.mag = m.magnify
-            previewParams.grain = if (m.lut) m.grain else 0f
-            previewParams.vignette = if (m.lut) m.vignette else 0f
+
+            // Película: tremor, oscilação de luz e halation valem para o quadro, iguais no monitor e no arquivo
+            var halReady = false
+            if (fl != null) {
+                filmFrame++
+                val o = filmOpts
+                nextWeave(o.weave)
+                val flick = 1f + fl.flicker * rnd.nextGaussian().toFloat().coerceIn(-2.5f, 2.5f)
+                if (o.halation && r.halOk && fl.hal.any { it > 0f }) {
+                    val hw = if (cw >= chh) 960 else (960f * cw / chh).toInt()
+                    val hh = if (cw >= chh) (960f * chh / cw).toInt() else 960
+                    val g = filmGeometry(fl, cw, chh)
+                    val sNeg = 1.25f * fl.halUm
+                    val sx = sNeg / g.pxUm * hw / cw
+                    val sy = sNeg / (g.pxUm * fl.squeeze) * hh / chh
+                    halReady = r.renderHalation(previewMatrix, input, hw, hh, sx, sy)
+                }
+                previewParams.flicker = flick
+                recordParams.flicker = flick
+            }
 
             val pw = e.width(pv)
             val ph = e.height(pv)
@@ -414,6 +458,7 @@ class CaptureEngine(private val context: Context, private val listener: Listener
                     vh = ph
                     vw = ph * cw / chh
                 }
+                if (fl != null) setFilmParams(previewParams, fl, vw, vh, halReady, false)
                 r.draw(previewMatrix, input, previewParams, (pw - vw) / 2, (ph - vh) / 2, vw, vh)
                 e.swap(pv)
             }
@@ -424,6 +469,8 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             if (recording && enc != null) {
                 if (baseTsNs < 0) baseTsNs = ts
                 e.makeCurrent(enc)
+                val rf = if (recordParams.film) filmLook else null
+                if (rf != null) setFilmParams(recordParams, rf, encW, encH, halReady, inf.front)
                 r.draw(recordMatrix, input, recordParams, 0, 0, encW, encH)
                 e.setPresentationTime(enc, ts - baseTsNs)
                 e.swap(enc)
@@ -437,6 +484,83 @@ class CaptureEngine(private val context: Context, private val listener: Listener
                 finishRecording()
             }
         }
+    }
+
+    private class FilmGeom(val pxUm: Float, val matte: FloatArray)
+
+    /**
+     * Tamanho de um pixel de saída no negativo (µm, na horizontal) e a área visível da proporção do filme.
+     * No vertical a proporção do filme não se aplica e o lado maior do quadro vira a largura do negativo.
+     */
+    private fun filmGeometry(fl: FilmLook, w: Int, h: Int): FilmGeom {
+        val matte = floatArrayOf(0f, 0f, 1f, 1f)
+        val fa = w.toFloat() / h
+        if (fa < 1f) return FilmGeom(fl.frameMm * 1000f / h, matte)
+        var activeW = w.toFloat()
+        val asp = if (filmOpts.matte) fl.aspect else 0f
+        if (asp > 0f) {
+            if (asp > fa) {
+                val m = (1f - fa / asp) / 2f
+                matte[1] = m; matte[3] = 1f - m
+            } else {
+                val m = (1f - asp / fa) / 2f
+                matte[0] = m; matte[2] = 1f - m
+                activeW = w * (asp / fa)
+            }
+        }
+        return FilmGeom(fl.frameMm * 1000f / activeW, matte)
+    }
+
+    /** Tremor da imagem no projetor: parte aleatória por quadro e parte lenta. */
+    private fun nextWeave(on: Boolean) {
+        if (!on) {
+            weaveSmoothX = 0f; weaveSmoothY = 0f
+            return
+        }
+        weaveSmoothX = weaveSmoothX * 0.9f + rnd.nextGaussian().toFloat() * 0.3f
+        weaveSmoothY = weaveSmoothY * 0.9f + rnd.nextGaussian().toFloat() * 0.3f
+    }
+
+    private fun setFilmParams(p: LogRenderer.Params, fl: FilmLook, vw: Int, vh: Int, hal: Boolean, halFlip: Boolean) {
+        val g = filmGeometry(fl, vw, vh)
+        val px = g.pxUm
+        val py = g.pxUm * fl.squeeze
+        val o = filmOpts
+        for (r in 0..2) for (c in 0..2) p.filmM[c * 3 + r] = fl.m[r * 3 + c]
+        // grão: granularidade RMS a 48 µm reduzida pela lei de Selwyn para a área de um pixel de saída,
+        // vezes 0.5 pela nitidez da cópia e da projeção
+        if (o.grain) {
+            val gx = maxOf(px, fl.cellUm)
+            val gy = maxOf(py, fl.cellUm)
+            val base = fl.grain / 1000f * 42.54f / kotlin.math.sqrt(gx * gy) * 0.5f
+            for (c in 0..2) p.grainSigma[c] = base * fl.grainRgb[c]
+            p.grainCellX = gx / px
+            p.grainCellY = gy / py
+        } else {
+            p.grainSigma.fill(0f)
+        }
+        p.grainMono = fl.mono
+        p.useHal = hal
+        p.halFlip = halFlip
+        for (c in 0..2) p.hal[c] = fl.hal[c]
+        // espalhamento na emulsão: 4 leituras na diagonal; peso pelo desvio pedido
+        val sxp = fl.softUm / px
+        val syp = fl.softUm / py
+        if (sxp > 0.25f) {
+            val ax = maxOf(1f, sxp * 1.2f)
+            val ay = maxOf(1f, syp * 1.2f)
+            p.softX = ax / vw
+            p.softY = ay / vh
+            p.softW = minOf(1f, (sxp * sxp) / (ax * ax) * 2f)
+        } else {
+            p.softW = 0f
+        }
+        p.vignette = fl.vignette
+        val wu = fl.weaveUm
+        p.weaveX = weaveSmoothX * wu * 0.6f / px / vw
+        p.weaveY = weaveSmoothY * wu / py / vh
+        for (i in 0..3) p.matte[i] = g.matte[i]
+        p.frameAspect = vw.toFloat() / vh
     }
 
     /** Matriz YUV, faixa e transferência do frame atual, lidas do dataspace anexado pela câmera. */
@@ -505,8 +629,9 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             sink = s
 
             // "Monitor + arquivo": o clipe sai com a mesma imagem do monitor (look, LUT ou renderização interna).
-            val burn = cfg.burnLut
-            val sdr = cfg.profile.sdr || burn
+            val filmRec = cfg.film && filmLook != null
+            val burn = cfg.burnLut && !filmRec
+            val sdr = cfg.profile.sdr || burn || filmRec
             val rr = renderer
             val venc = VideoEncoder(
                 encW, encH, fps, cfg.bitrate,
@@ -524,8 +649,7 @@ class CaptureEngine(private val context: Context, private val listener: Listener
             recordParams.useLut = burn && rr?.hasLut == true
             recordParams.useLook = burn && rr?.hasLook == true && !cfg.profile.sdr
             recordParams.lutIn = cfg.profile.out
-            recordParams.grain = if (burn) cfg.grain else 0f
-            recordParams.vignette = if (burn) cfg.vignette else 0f
+            recordParams.film = filmRec
             recordParams.tools = false
             recordParams.mag = 1f
 

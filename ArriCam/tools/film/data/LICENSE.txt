@@ -1,0 +1,4 @@
+Os arquivos .json desta pasta são perfis do spektrafilm (https://github.com/andreavolpato/agx-emulsion),
+de Andrea Volpato, licenciados em CC BY-SA 4.0. Eles foram digitalizados das fichas técnicas da Kodak.
+As LUTs em app/src/main/assets/film foram geradas a partir deles e seguem a mesma licença (CC BY-SA 4.0).
+O filtro KG3 em heat_absorbing/schott vem do mesmo projeto.

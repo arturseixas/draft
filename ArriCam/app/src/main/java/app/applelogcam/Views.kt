@@ -26,22 +26,27 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Paleta e tipografia: preto quente, creme, âmbar de câmera de cinema e vermelho de REC. */
+/** Paleta e tipografia no estilo do sistema: preto, branco, cinzas e o amarelo da câmera. */
 object Ui {
-    val BG = 0xFF0A0A0B.toInt()
-    val PANEL = 0xEE0E0E10.toInt()
-    val CREAM = 0xFFEDE6D6.toInt()
-    val CREAM_DIM = 0xB3EDE6D6.toInt()
-    val DIM = 0xFF8C867A.toInt()
-    val FAINT = 0x4DEDE6D6
-    val LINE = 0x29EDE6D6
-    val AMBER = 0xFFFFB000.toInt()
-    val RED = 0xFFE5322D.toInt()
-    val GREEN = 0xFF5BD06E.toInt()
-    val MONO: Typeface = Typeface.create("monospace", Typeface.NORMAL)
-    val MONO_BOLD: Typeface = Typeface.create("monospace", Typeface.BOLD)
-    val COND: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-    val COND_REG: Typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+    val BG = 0xFF000000.toInt()
+    val PANEL = 0xF21C1C1E.toInt()
+    val CARD = 0xFF1C1C1E.toInt()
+    val CARD_PRESS = 0xFF2C2C2E.toInt()
+    val CREAM = 0xFFFFFFFF.toInt()
+    val CREAM_DIM = 0xB3FFFFFF.toInt()
+    val DIM = 0xFF8E8E93.toInt()
+    val FAINT = 0x40FFFFFF
+    val LINE = 0x33FFFFFF
+    val SEP = 0xFF38383A.toInt()
+    val AMBER = 0xFFFFD60A.toInt()
+    val RED = 0xFFFF453A.toInt()
+    val GREEN = 0xFF30D158.toInt()
+    val SCRIM = 0x73000000
+    val MONO: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    val MONO_BOLD: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    val COND: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    val COND_REG: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    val BOLD: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
 }
 
 fun Context.dp(v: Float): Float = v * resources.displayMetrics.density
@@ -78,13 +83,13 @@ class ParamChip(context: Context, private val label: String) : View(context) {
         set(v) { if (field != v) { field = v; invalidate() } }
 
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Ui.COND; textSize = context.sp(10f); letterSpacing = 0.16f
+        typeface = Ui.COND_REG; textSize = context.sp(10f); letterSpacing = 0.04f
     }
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Ui.COND; textSize = context.sp(8.5f); letterSpacing = 0.1f; color = Ui.AMBER
     }
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Ui.MONO_BOLD; textSize = context.sp(17f); textAlign = Paint.Align.CENTER
+        typeface = Ui.MONO_BOLD; textSize = context.sp(15f); textAlign = Paint.Align.CENTER; fontFeatureSettings = "tnum"
     }
     private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.AMBER }
 
@@ -113,6 +118,7 @@ class ParamChip(context: Context, private val label: String) : View(context) {
         if (b != null) canvas.drawText(b, x + lw + gap, ly, badgePaint)
         valuePaint.color = when {
             disabled -> Ui.FAINT
+            active -> Ui.AMBER
             auto -> Ui.CREAM_DIM
             else -> Ui.CREAM
         }
@@ -155,10 +161,10 @@ class RulerDial(context: Context) : View(context) {
     private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.CREAM; strokeWidth = context.dp(1f) }
     private val major = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.CREAM; strokeWidth = context.dp(1.6f) }
     private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Ui.MONO; textSize = context.sp(10f); color = Ui.DIM; textAlign = Paint.Align.CENTER
+        typeface = Ui.MONO; textSize = context.sp(10f); color = Ui.DIM; textAlign = Paint.Align.CENTER; fontFeatureSettings = "tnum"
     }
     private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Ui.MONO_BOLD; textSize = context.sp(20f); color = Ui.AMBER; textAlign = Paint.Align.CENTER
+        typeface = Ui.MONO_BOLD; textSize = context.sp(18f); color = Ui.AMBER; textAlign = Paint.Align.CENTER; fontFeatureSettings = "tnum"
     }
     private val needle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.AMBER; strokeWidth = context.dp(2f) }
     private val tri = Path()
@@ -294,7 +300,7 @@ class RecordButton(context: Context) : View(context) {
     private var t = 0f
     private var anim: ValueAnimator? = null
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = context.dp(3f); color = Ui.CREAM
+        style = Paint.Style.STROKE; strokeWidth = context.dp(4f); color = Ui.CREAM
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.RED }
 
@@ -323,18 +329,11 @@ class RecordButton(context: Context) : View(context) {
         val cx = width / 2f
         val cy = height / 2f
         val r = min(width, height) / 2f - context.dp(3f)
-        if (recording) {
-            val pulse = (sin(SystemClock.uptimeMillis() / 320.0) * 0.5 + 0.5).toFloat()
-            ring.color = Ui.RED
-            ring.alpha = (120 + 135 * pulse).toInt()
-            postInvalidateOnAnimation()
-        } else {
-            ring.color = Ui.CREAM
-            ring.alpha = 255
-        }
-        canvas.drawCircle(cx, cy, r, ring)
-        val half = lerp(r - context.dp(7f), r * 0.40f, t)
-        val corner = lerp(half, context.dp(6f), t)
+        ring.color = Ui.CREAM
+        ring.alpha = 255
+        canvas.drawCircle(cx, cy, r - context.dp(1f), ring)
+        val half = lerp(r - context.dp(8f), r * 0.36f, t)
+        val corner = lerp(half, context.dp(7f), t)
         fill.alpha = if (isPressed) 170 else 255
         canvas.drawRoundRect(cx - half, cy - half, cx + half, cy + half, corner, corner, fill)
     }
@@ -389,11 +388,11 @@ class OverlayView(context: Context) : View(context) {
     }
     private val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xD9000000.toInt() }
     private val pillText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Ui.COND; textSize = context.sp(13f); color = Ui.CREAM; letterSpacing = 0.14f
+        typeface = Ui.COND; textSize = context.sp(13f); color = Ui.CREAM; letterSpacing = 0.02f
         textAlign = Paint.Align.CENTER
     }
     private val smallText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Ui.COND; textSize = context.sp(10f); color = Ui.AMBER; letterSpacing = 0.14f
+        typeface = Ui.COND; textSize = context.sp(11f); color = Ui.AMBER; letterSpacing = 0.04f
         textAlign = Paint.Align.CENTER
     }
     private val frameText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -469,10 +468,6 @@ class OverlayView(context: Context) : View(context) {
             canvas.drawRect(content.centerX() - r, content.centerY() - r, content.centerX() + r, content.centerY() + r, line)
         }
 
-        // cruz central discreta
-        val c = context.dp(7f)
-        canvas.drawLine(content.centerX() - c, content.centerY(), content.centerX() + c, content.centerY(), line)
-        canvas.drawLine(content.centerX(), content.centerY() - c, content.centerX(), content.centerY() + c, line)
 
         if (focusVisible) {
             val age = now - focusAt
@@ -484,26 +479,21 @@ class OverlayView(context: Context) : View(context) {
                 val s = context.dp(34f) * grow
                 val k = context.dp(10f)
                 focus.alpha = alpha
-                // cantos
-                canvas.drawLine(fx - s, fy - s, fx - s + k, fy - s, focus)
-                canvas.drawLine(fx - s, fy - s, fx - s, fy - s + k, focus)
-                canvas.drawLine(fx + s, fy - s, fx + s - k, fy - s, focus)
-                canvas.drawLine(fx + s, fy - s, fx + s, fy - s + k, focus)
-                canvas.drawLine(fx - s, fy + s, fx - s + k, fy + s, focus)
-                canvas.drawLine(fx - s, fy + s, fx - s, fy + s - k, focus)
-                canvas.drawLine(fx + s, fy + s, fx + s - k, fy + s, focus)
-                canvas.drawLine(fx + s, fy + s, fx + s, fy + s - k, focus)
-                canvas.drawCircle(fx, fy, context.dp(2f), focus)
+                canvas.drawRect(fx - s, fy - s, fx + s, fy + s, focus)
+                canvas.drawLine(fx - s, fy, fx - s + k * 0.6f, fy, focus)
+                canvas.drawLine(fx + s, fy, fx + s - k * 0.6f, fy, focus)
+                canvas.drawLine(fx, fy - s, fx, fy - s + k * 0.6f, focus)
+                canvas.drawLine(fx, fy + s, fx, fy + s - k * 0.6f, focus)
                 if (focusLocked) {
                     smallText.alpha = alpha
-                    canvas.drawText("AE/AF LOCK", fx, fy + s + context.dp(16f), smallText)
+                    canvas.drawText("TRAVA AE/AF", fx, fy - s - context.dp(10f), smallText)
                 }
                 if (!focusLocked || age < 220) animating = true
             }
         }
 
         if (assist) {
-            canvas.drawText("FOCUS ASSIST  3×", content.centerX(), content.top + context.dp(76f), smallText.apply { alpha = 255 })
+            canvas.drawText("LUPA DE FOCO 3×", content.centerX(), content.top + context.dp(76f), smallText.apply { alpha = 255 })
         }
 
         if (measureW > 0f && measureH > 0f) {
@@ -517,10 +507,6 @@ class OverlayView(context: Context) : View(context) {
             canvas.drawText("ÁREA MEDIDA", cx, cy + hh + context.dp(16f), smallText)
         }
 
-        if (recording) {
-            val i = context.dp(1.5f)
-            canvas.drawRect(content.left + i, content.top + i, content.right - i, content.bottom - i, rec)
-        }
 
         val msg = message
         if (msg != null) {
@@ -618,13 +604,14 @@ class LensBar(context: Context) : View(context) {
     private val d = context.dp(38f)
     private val gap = context.dp(4f)
     private val pad = context.dp(4f)
-    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x8C000000.toInt() }
-    private val activeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF21C1B19.toInt() }
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x4D000000 }
+    private val activeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xB3000000.toInt() }
+    private val dotBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x59000000 }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Ui.MONO; textSize = context.sp(11f); color = Ui.CREAM; textAlign = Paint.Align.CENTER
+        typeface = Ui.COND; textSize = context.sp(11f); color = Ui.CREAM; textAlign = Paint.Align.CENTER
     }
     private val activeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Ui.MONO_BOLD; textSize = context.sp(12f); color = Ui.AMBER; textAlign = Paint.Align.CENTER
+        typeface = Ui.BOLD; textSize = context.sp(12f); color = Ui.AMBER; textAlign = Paint.Align.CENTER
     }
 
     init {
@@ -646,7 +633,7 @@ class LensBar(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val h = height.toFloat()
-        canvas.drawRoundRect(0f, 0f, width.toFloat(), h, h / 2f, h / 2f, bg)
+        if (stops.size > 1) canvas.drawRoundRect(0f, 0f, width.toFloat(), h, h / 2f, h / 2f, bg)
         val active = activeIndex()
         for (i in stops.indices) {
             val cx = pad + d / 2f + i * (d + gap)
@@ -656,6 +643,7 @@ class LensBar(context: Context) : View(context) {
                 val t = fmtZoom(zoom) + "×"
                 canvas.drawText(t, cx, cy - (activeText.ascent() + activeText.descent()) / 2f, activeText)
             } else {
+                canvas.drawCircle(cx, cy, d / 2f - context.dp(5f), dotBg)
                 val t = fmtStop(stops[i])
                 canvas.drawText(t, cx, cy - (text.ascent() + text.descent()) / 2f, text)
             }

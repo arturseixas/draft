@@ -7,8 +7,8 @@ import android.content.SharedPreferences
  * [gamut] é o espaço de cor que o editor precisa usar na entrada.
  */
 enum class Profile(val label: String, val out: Int, val sdr: Boolean, val gamut: String) {
-    LOGC4("ARRI LOGC4", 3, false, "ARRI LogC4 / AWG4"),
-    LOGC3("ARRI LOGC3", 4, false, "ARRI LogC3 (EI 800) / AWG3"),
+    LOGC4("LOGC4", 3, false, "ARRI LogC4 / AWG4"),
+    LOGC3("LOGC3", 4, false, "ARRI LogC3 (EI 800) / AWG3"),
     APPLE_LOG("APPLE LOG", 0, false, "Apple Log / Rec.2020"),
     SLOG3("S-LOG3", 5, false, "Sony S-Log3 / S-Gamut3.Cine"),
     VLOG("V-LOG", 6, false, "Panasonic V-Log / V-Gamut"),
@@ -58,10 +58,14 @@ class CamSettings(private val prefs: SharedPreferences) {
     var migratedArri = prefs.getBoolean("migratedArri", false)
     /** Open gate: grava o sensor inteiro (4:3) em vez do recorte 16:9. */
     var openGate = prefs.getBoolean("openGate", false)
-    /** Estilo de diretor ativo ("" = nenhum) e se ele também muda o enquadramento. */
-    var style: String = prefs.getString("style", "") ?: ""
-    var styleFraming = prefs.getBoolean("styleFraming", true)
     var symmetry = prefs.getBoolean("symmetry", false)
+    /** Modo película (look gravado no arquivo) ou modo log (curva log, LUT opcional). */
+    var filmMode = prefs.getBoolean("filmMode", true)
+    var filmId: String = prefs.getString("filmId", "k250d") ?: "k250d"
+    var filmGrain = prefs.getBoolean("filmGrain", true)
+    var filmHalation = prefs.getBoolean("filmHal", true)
+    var filmWeave = prefs.getBoolean("filmWeave", true)
+    var filmMatte = prefs.getBoolean("filmMatte", true)
 
     fun save() {
         prefs.edit()
@@ -94,9 +98,13 @@ class CamSettings(private val prefs: SharedPreferences) {
             .putString("lookName", lookName)
             .putBoolean("migratedArri", migratedArri)
             .putBoolean("openGate", openGate)
-            .putString("style", style)
-            .putBoolean("styleFraming", styleFraming)
             .putBoolean("symmetry", symmetry)
+            .putBoolean("filmMode", filmMode)
+            .putString("filmId", filmId)
+            .putBoolean("filmGrain", filmGrain)
+            .putBoolean("filmHal", filmHalation)
+            .putBoolean("filmWeave", filmWeave)
+            .putBoolean("filmMatte", filmMatte)
             .apply()
     }
 }
