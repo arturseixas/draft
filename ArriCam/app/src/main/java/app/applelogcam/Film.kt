@@ -35,7 +35,7 @@ class FilmLook(
     val grainToe: Float,
     val cellUm: Float,
     val mono: Boolean,
-    /** "D" (luz do dia, 5500 K) ou "T" (tungstênio, 3200 K). */
+    /** "D" (luz do dia, 5500 K), "T" (tungstênio, 3200 K) ou "A" (branco automático: o look já traz a cor). */
     val balance: String,
     /** Brilho da lente (fração da luz espalhada) e raio, como fração da largura do quadro. */
     val bloom: Float,
@@ -51,7 +51,7 @@ class FilmLook(
 ) {
     companion object {
         /** Ordem no seletor da tela. */
-        val ORDER = listOf("k250d", "k500t", "s16", "nolan", "nolanbw", "wes", "wes60", "kubrick", "tarantino")
+        val ORDER = listOf("k250d", "k500t", "s16", "nolan", "nolanbw", "wes", "wes60", "kubrick", "tarantino", "a24")
 
         fun load(context: Context, id: String): FilmLook {
             context.assets.open("film/$id.flm").use { raw ->

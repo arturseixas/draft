@@ -992,6 +992,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, CaptureEngine.Listener 
     private fun filmWbMode(): Int? {
         val f = currentFilm ?: return null
         if (!settings.filmMode || !settings.filmWb || controls.awbMode != CameraMetadata.CONTROL_AWB_MODE_AUTO) return null
+        if (f.balance == "A") return null
         val want = if (f.balance == "T" && !settings.filter85) CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT
         else CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT
         val inf = info

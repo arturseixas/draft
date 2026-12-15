@@ -11,7 +11,13 @@ NEG_N = 33
 PRT_N = 49
 NEG_LO, NEG_HI = -3.5, 2.5
 PRT_LO, PRT_HI = -0.1, 2.5
-MID = 0.11   # cinza 18% -> 0.40 em gamma 2.4
+MID = 0.11
+
+
+def tint(a, b):
+    """Tom em coordenadas oponentes (a = R - G, b = amarelo) -> deslocamento de exposição por camada."""
+    rg = b / 1.5
+    return [(a + rg) / 2, (rg - a) / 2, -rg]   # cinza 18% -> 0.40 em gamma 2.4
 
 # Formatos: largura da área de imagem no negativo (mm)
 S35 = 24.89      # 35 mm 4-perf, abertura cheia
@@ -69,6 +75,16 @@ LOOKS = [
          grain=G500T_PUSH, cell=5.5, timing=[-0.02, 0.0, 0.02], vignette=0.35, bloom=0.012,
          grade=dict(sat=1.22, tweaks=[(1.18, 0.45, 1.15, 0.0, 0.0), (0.8, 0.35, 1.12, 0.04, -0.06)],
                     shadow_tint=[-0.03, 0.0, 0.05])),
+    # Ajustado pelas estatísticas do trailer do Pixels refeito "como se fosse da A24" contra as stills originais:
+    # meio 1,6 stop mais escuro, altas luzes param em ~0,6, pretos esmagados, saturação ×0,6,
+    # tom creme/oliva que cresce com o brilho. Branco automático (o look já traz a cor).
+    dict(id="a24", name="A24", title="A24 · 35 mm 4:3", balance="A",
+         detail="Vision3 500T 5219, 35 mm 4:3, cópia 2383 com correção escura: meios-tons baixos, altas luzes contidas, "
+                "pretos fundos, pouca saturação e altas luzes creme-oliva. Calibrado no Pixels refeito como filme da A24.",
+         neg="kodak_vision3_500t", frame=S35, aspect=1.33, grain=G500T, cell=5.0, vignette=0.6, bloom=0.015,
+         mid=0.0171, white=0.679, black=0.0005, flare=0.0005,
+         grade=dict(sat=0.568, offset=tint(-0.0674, 0.2631), high_tint=tint(-0.3163, 0.5287),
+                    shadow_tint=tint(0.0978, 0.0476), contrast=0.839)),
 ]
 
 
@@ -82,8 +98,9 @@ def build(look, out_dir):
     else:
         neg = Negative(Stock(look["neg"]), **look.get("negkw", {}))
     mid = neg.develop(np.log10(neg.exposure(np.full(3, 0.184))))
-    chain = PrintChain(neg.spectral, mid, Stock(look.get("print", "kodak_2383")), mid_target=MID,
-                       timing=look.get("timing", (0, 0, 0)), flash=look.get("flash", 0.0))
+    chain = PrintChain(neg.spectral, mid, Stock(look.get("print", "kodak_2383")), mid_target=look.get("mid", MID),
+                       timing=look.get("timing", (0, 0, 0)), flash=look.get("flash", 0.0),
+                       white=look.get("white", 1.0), black=look.get("black", 0.0), flare=look.get("flare", 0.0015))
     grade = Grade(neg, **look["grade"]) if "grade" in look else None
 
     g = np.linspace(NEG_LO, NEG_HI, NEG_N)

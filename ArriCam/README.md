@@ -28,6 +28,9 @@ O modo FILME passa cada quadro por um negativo e uma cópia de cinema, calculado
 | WES 1960 | Vision3 200T 5213 | 35 mm anamórfico | 2.39:1 | quente, amarelo e verde realçados (partes de 1960) |
 | KUBRICK | Eastman 100T 5247 II (aproximado) | 35 mm | 1.85:1 | vermelhos fortes, verdes frios, céu claro, ~8 stops (O Iluminado) |
 | TARANTINO | Vision3 500T 5219 puxado | 35 mm anamórfico | 2.39:1 | Technicolor IB: cor cheia, pele funda, azul nas sombras |
+| A24 | Vision3 500T 5219 | 35 mm | 1.33:1 | escuro, altas luzes contidas e creme-oliva, pretos fundos, pouca saturação |
+
+O A24 foi calibrado por estatística (`tools/film/fit_a24.py`): um trailer do Pixels regradeado "como se fosse da A24" contra stills do filme original. Medidas nos quadros claros do vídeo contra as stills: mediana 0,15 contra 0,28 (código), 99% em 0,61 contra 0,96, pretos em 0,013, croma ×0,77, e tom amarelo-oliva crescendo com o brilho (b* +3,6 nas sombras, +17,6 nos meios, +30 nas altas luzes). O ajuste mexe em cinza médio da cópia, teto de branco, ponto de preto, contraste do negativo, saturação e três tons.
 
 O acabamento de cada filme entra como marcação de laboratório/DI sobre o negativo, no espaço de exposição neutra equivalente (a saturação não mexe no cinza e os deslocamentos agem como luzes de cópia). O look desbotado do Wes 1930 usa pré-flash da cópia. Todas as cópias têm 0,15% de flare de projeção.
 

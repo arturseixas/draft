@@ -177,8 +177,10 @@ class PrintChain:
     """Densidade do negativo -> imagem projetada (Rec.709 linear, branco da cópia = 1)."""
 
     def __init__(self, neg_spectral_fn, neg_mid_cmy, print_stock: Stock, mid_target=0.10,
-                 timing=(0.0, 0.0, 0.0), bw=False, flash=0.0, flare=0.0015):
+                 timing=(0.0, 0.0, 0.0), bw=False, flash=0.0, flare=0.0015, white=1.0, black=0.0):
+        self.black = black
         self.p = print_stock
+        self.white = white
         self.flash = flash
         self.flare = flare
         self.neg_spectral = neg_spectral_fn
@@ -216,9 +218,13 @@ class PrintChain:
         xyz = light @ CMFS / (self.proj @ CMFS[:, 1])
         xyz = xyz / self.Ynorm
         xyz = np.einsum("ij,...j->...i", self.cat, xyz)
-        rgb = np.einsum("ij,...j->...i", XYZ_TO_709, xyz)
+        rgb = np.einsum("ij,...j->...i", XYZ_TO_709, xyz) * self.white
         # flare da lente do projetor e da sala: um pouco de luz branca espalhada por toda a tela
-        return rgb + self.flare
+        rgb = rgb + self.flare
+        if self.black > 0.0:
+            # ponto de preto mais fundo (correção de cor digital que esmaga as sombras)
+            rgb = (rgb - self.black) / (1.0 - self.black)
+        return rgb
 
     def render(self, neg_cmy):
         return self.project(self.print_density(neg_cmy))
@@ -227,12 +233,18 @@ class PrintChain:
         from scipy.optimize import least_squares
         mid = np.asarray(mid_cmy, dtype=float)[None, :]
 
+        black = self.black
+        self.black = 0.0
+        # equilibra antes do ponto de preto, com o alvo já compensado
+        goal = target * (1.0 - black) + black
+
         def f(g):
             self.gain_log = g
-            return np.log10(np.fmax(self.render(mid)[0], 1e-6)) - np.log10(target)
+            return np.log10(np.fmax(self.render(mid)[0], 1e-6)) - np.log10(goal)
 
         r = least_squares(f, np.zeros(3) + 0.5, xtol=1e-12, ftol=1e-12)
         self.gain_log = r.x
+        self.black = black
 
 
 # ---------------------------------------------------------------- saída de vídeo
@@ -309,7 +321,8 @@ class Grade:
     """
 
     def __init__(self, neg, sat=1.0, tweaks=(), offset=(0.0, 0.0, 0.0), shadow_tint=(0.0, 0.0, 0.0),
-                 high_tint=(0.0, 0.0, 0.0)):
+                 high_tint=(0.0, 0.0, 0.0), contrast=1.0):
+        self.contrast = contrast
         self.logE = neg.s.logE if hasattr(neg, "s") else neg.logE
         c = neg.curves
         self.curves = c + np.linspace(0, 1e-6, len(c))[:, None]
@@ -325,6 +338,7 @@ class Grade:
             e[..., k] = np.interp(D[..., k], self.curves[:, k], self.logE)
         m = e.mean(axis=-1)
         ch = e - m[..., None]
+        m = m * self.contrast
         a = ch[..., 0] - ch[..., 1]
         b = 0.5 * (ch[..., 0] + ch[..., 1]) - ch[..., 2]
         r = np.hypot(a, b) * self.sat
